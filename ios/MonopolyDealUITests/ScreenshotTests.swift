@@ -24,8 +24,12 @@ final class ScreenshotTests: XCTestCase {
         print("SNAP \(name)")
     }
 
+    private func first(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
     func testEntryPages() {
-        for page in ["home", "code", "lobby", "matching", "fatal"] {
+        for page in ["home", "lobby", "matching", "fatal"] {
             let app = launch(page)
             snap(app, "md-\(page)")
             app.terminate()
@@ -52,44 +56,33 @@ final class ScreenshotTests: XCTestCase {
 
     func testGameInteractions() {
         let app = launch("game")
-        // 点一张租金卡：选中抬起，操作条变成「收租」
-        let rent = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '租金'")).firstMatch
+        // 点租金卡：弹出看牌面板（颜色、赌一把、收租按钮）
+        let rent = first(app, "租金")
         if rent.waitForExistence(timeout: 3) {
             rent.tap()
-            Thread.sleep(forTimeInterval: 0.8)
-            snap(app, "md-game-selected")
-            let collect = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '收租'")).firstMatch
-            if collect.waitForExistence(timeout: 2) {
-                collect.tap()
-                Thread.sleep(forTimeInterval: 0.8)
-                snap(app, "md-game-rent-panel")
-                app.buttons["取消"].firstMatch.tap()
-                Thread.sleep(forTimeInterval: 0.5)
-            }
+            Thread.sleep(forTimeInterval: 1)
+            snap(app, "md-game-card-rent")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            Thread.sleep(forTimeInterval: 0.6)
         } else {
             print("SNAP 没找到租金卡")
         }
-        // 多功能地产：选颜色
-        let wild = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '多功能地产'")).firstMatch
+        // 多功能地产：两种颜色
+        let wild = first(app, "多功能地产")
         if wild.waitForExistence(timeout: 2) {
             wild.tap()
+            Thread.sleep(forTimeInterval: 1)
+            snap(app, "md-game-card-wild")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
             Thread.sleep(forTimeInterval: 0.6)
-            let place = app.buttons["放到地产"].firstMatch
-            if place.waitForExistence(timeout: 2) {
-                place.tap()
-                Thread.sleep(forTimeInterval: 0.8)
-                snap(app, "md-game-property-panel")
-            }
+        }
+        // 顶部信息条：下拉面板（表情、聊天、弃牌堆、认输）
+        let bar = first(app, "你的回合")
+        if bar.waitForExistence(timeout: 2) {
+            bar.tap()
+            Thread.sleep(forTimeInterval: 1)
+            snap(app, "md-game-drawer")
         }
         app.terminate()
-        // 菜单
-        let app2 = launch("game")
-        let menu = app2.buttons["菜单"].firstMatch
-        if menu.waitForExistence(timeout: 3) {
-            menu.tap()
-            Thread.sleep(forTimeInterval: 0.8)
-            snap(app2, "md-game-menu")
-        }
-        app2.terminate()
     }
 }

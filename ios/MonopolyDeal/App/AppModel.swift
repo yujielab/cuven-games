@@ -6,7 +6,7 @@ import DealCore
 @MainActor
 @Observable
 final class AppModel {
-    enum Screen: Equatable { case home, code, scan, room }
+    enum Screen: Equatable { case home, scan, room }
 
     struct Match: Equatable {
         let roomId: String
@@ -29,6 +29,9 @@ final class AppModel {
     var error: String?
     var name = Profile.displayName {
         didSet { Profile.name = name }
+    }
+    var preset = Profile.preset {
+        didSet { Profile.preset = preset }
     }
 
     @ObservationIgnored private var botTask: Task<Void, Never>?
@@ -63,7 +66,7 @@ final class AppModel {
         working = true
         defer { working = false }
         do {
-            enter(try await API.createRoom(name: Profile.displayName))
+            enter(try await API.createRoom(name: Profile.displayName, preset: preset))
         } catch {
             self.error = error.localizedDescription
         }
@@ -93,7 +96,7 @@ final class AppModel {
         working = true
         defer { working = false }
         do {
-            let s = try await API.match(name: Profile.displayName, pid: Profile.pid, record: Profile.matchRecord)
+            let s = try await API.match(name: Profile.displayName, pid: Profile.pid, record: Profile.matchRecord, preset: preset)
             enter(s)
             if s.matched != true {
                 match = Match(roomId: s.roomId, start: Date())
@@ -195,8 +198,6 @@ final class AppModel {
         switch page {
         case "home":
             resumable = Resumable(roomId: "K7PX2M", opponent: "小林", started: true)
-        case "code":
-            screen = .code
         case "lobby":
             session = GameSession.demoSession(["t": "welcome", "seat": 0, "n": 0, "room": room("room", opponent: false)])
             screen = .room

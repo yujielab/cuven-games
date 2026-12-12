@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 一张牌：网页端的卡图，圆角裁好，外面一圈藏青描边（v12：牌都是平放的，不歪）。
+/// 一张牌（网页端 .card）：卡图按 0.6437 的比例裁满，圆角 7.5%，没有描边，只靠柔和的投影和底色区分。
 /// 双色多功能地产当成另一种颜色用时整张倒过来，和实体牌一样
 struct CardView: View {
     /// nil = 背面
@@ -26,14 +26,14 @@ struct CardView: View {
     private var key: String { "\(face)@\(bucket.rawValue)" }
 
     var body: some View {
-        let r = width * 0.075
-        let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: width * 0.075, style: .continuous)
         ZStack {
             if let img = CardImages.shared.cached(face, bucket) ?? (loaded?.key == key ? loaded?.image : nil) {
                 Image(uiImage: img)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
+                    .frame(width: width, height: height)
                     .rotationEffect(CardArt.flipped(face: face, as: asColor) ? .degrees(180) : .zero)
             } else {
                 CardPlaceholder(card: card, width: width)
@@ -41,8 +41,9 @@ struct CardView: View {
         }
         .frame(width: width, height: height)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Theme.navy, lineWidth: max(1.5, width * 0.025)))
-        .shadow(color: shadow ? Theme.shade : .clear, radius: width * 0.05, y: width * 0.04)
+        .background(shape.fill(Theme.paper))
+        .shadow(color: shadow ? Theme.ink.opacity(0.06) : .clear, radius: 1, y: 1)
+        .shadow(color: shadow ? Theme.ink.opacity(0.07) : .clear, radius: 6, y: 4)
         .task(id: key) {
             guard CardImages.shared.cached(face, bucket) == nil else { return }
             if let img = await CardImages.shared.load(face, bucket) { loaded = Loaded(key: key, image: img) }
@@ -59,42 +60,36 @@ struct CardView: View {
     }
 }
 
-/// 卡图还没解好（或者真的缺图）时的样子：白底 + 色带 / 面值，看得出是哪张
+/// 卡图还没解好（或者真的缺图）时的样子（网页端 .fb）：白底 + 色带 / 面值
 struct CardPlaceholder: View {
     let card: CardMeta?
     let width: CGFloat
 
     var body: some View {
-        let s = width / 88
+        let s = width / 80
         ZStack(alignment: .top) {
-            Rectangle().fill(card == nil ? Theme.feltTop : Theme.paper)
             if let c = card {
+                Rectangle().fill(c.isMoney ? Color(hex: 0xf8f3e7) : c.isProperty ? Theme.paper : Color(hex: 0xeff1e9))
                 if c.isProperty {
-                    let colors = c.propertyColors.prefix(2)
                     HStack(spacing: 0) {
-                        ForEach(Array(colors), id: \.self) { k in Rectangle().fill(Theme.propertyColor(k)) }
+                        ForEach(Array(c.propertyColors.prefix(2)), id: \.self) { k in Rectangle().fill(Theme.propertyColor(k)) }
                     }
-                    .frame(height: 30 * s)
-                    Text(c.isWild ? "多功能" : c.zh)
-                        .font(.ui(11 * s, .heavy))
-                        .foregroundStyle(Theme.ink(on: c.propertyColors.first))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .frame(height: 30 * s)
-                        .padding(.horizontal, 4 * s)
+                    .clipShape(RoundedRectangle(cornerRadius: width * 0.04))
+                    .frame(height: width / Theme.cardRatio * 0.21)
+                    .padding(.horizontal, width * 0.06)
+                    .padding(.top, width / Theme.cardRatio * 0.05)
+                    Text(c.isWild ? "多功能" : c.zh).font(.ui(11 * s, .bold)).foregroundStyle(Theme.ink).padding(.top, width * 0.6)
                 } else if c.isMoney {
-                    Text(money(c.value)).font(.num(26 * s)).foregroundStyle(Theme.navy).frame(maxHeight: .infinity)
+                    Text("\(c.value)M").font(.num(24 * s, .heavy)).foregroundStyle(Theme.goldDeep).frame(maxHeight: .infinity)
                 } else {
-                    VStack(spacing: 6 * s) {
-                        Text(c.zh).font(.ui(12 * s, .heavy)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.5)
-                        Text(money(c.value)).font(.num(13 * s)).foregroundStyle(Theme.navy.opacity(0.7))
-                    }
-                    .foregroundStyle(Theme.navy)
-                    .padding(6 * s)
-                    .frame(maxHeight: .infinity)
+                    Text(c.zh).font(.ui(11 * s, .semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+                        .padding(width * 0.08).frame(maxHeight: .infinity)
                 }
             } else {
-                Text("DEAL").font(.num(22 * s)).foregroundStyle(.white).frame(maxHeight: .infinity)
+                RadialGradient(colors: [Theme.wineHi, Theme.wine], center: UnitPoint(x: 0.3, y: 0.1), startRadius: 0, endRadius: width * 1.2)
+                RoundedRectangle(cornerRadius: width * 0.05).strokeBorder(.white.opacity(0.9), lineWidth: max(1, width * 0.022)).padding(width * 0.07)
+                Text("Deal").font(.system(size: width * 0.2, weight: .heavy)).italic().foregroundStyle(.white)
+                    .rotationEffect(.degrees(-14)).frame(maxHeight: .infinity)
             }
         }
     }

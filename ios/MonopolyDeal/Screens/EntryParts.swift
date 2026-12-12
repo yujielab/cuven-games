@@ -1,161 +1,128 @@
 import SwiftUI
 
-/// 「Monopoly Deal」字标：Fredoka 白字，藏青粗描边，下面再垫一层藏青（v12 的 LOGO）
-struct Logo: View {
-    var size: CGFloat = 44
+/// 网页端的页面版式（.page）：白底，左右 20 的边距，元素间隔 12，最宽 520，能滚动
+struct WebPage<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        let t = Text("Monopoly Deal").font(.num(size))
-        let w = max(2, size * 0.07)
-        ZStack {
-            outline(t, width: w).offset(y: size * 0.11)
-            outline(t, width: w)
-            t.foregroundStyle(.white)
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: spacing) { content() }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
         }
-        .accessibilityElement()
-        .accessibilityLabel("Monopoly Deal")
-    }
-
-    private func outline(_ t: Text, width: CGFloat) -> some View {
-        ZStack {
-            ForEach(0..<16, id: \.self) { i in
-                let a = Double(i) / 16 * 2 * Double.pi
-                t.foregroundStyle(Theme.navy).offset(x: cos(a) * width, y: sin(a) * width)
-            }
-        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.paper.ignoresSafeArea())
     }
 }
 
-/// 首页的一扇牌（几张代表牌，轻轻浮动）
-struct HeroFan: View {
-    var cardWidth: CGFloat = 92
-    private let faces = ["rent-any", "property-red-1", "action-dealbreaker", "money-5", "wild-any"]
+/// 首页顶上的三张牌（网页端 .hero）：两边各转 13°，中间那张高一点
+struct Hero: View {
+    var cardWidth: CGFloat = 104
+    var height: CGFloat = 188
 
     var body: some View {
-        let ids = faces.compactMap { f in Meta.current.cards.first { $0.face == f }?.id }
-        ZStack {
-            ForEach(Array(ids.enumerated()), id: \.offset) { i, id in
-                let k = Double(i) - Double(ids.count - 1) / 2
-                CardView(cardId: id, width: cardWidth)
-                    .rotationEffect(.degrees(k * 9), anchor: .bottom)
-                    .offset(x: k * cardWidth * 0.42, y: abs(k) * 6)
-                    .zIndex(-abs(k))
+        let pick = { (face: String) in Meta.current.cards.first { $0.face == face }?.id }
+        ZStack(alignment: .bottom) {
+            if let a = pick("action-dealbreaker") {
+                CardView(cardId: a, width: cardWidth).shadow(color: Theme.ink.opacity(0.14), radius: 20, y: 18)
+                    .rotationEffect(.degrees(-13), anchor: UnitPoint(x: 0.5, y: 1.2)).offset(x: -38)
+            }
+            if let c = pick("money-10") {
+                CardView(cardId: c, width: cardWidth).shadow(color: Theme.ink.opacity(0.14), radius: 20, y: 18)
+                    .rotationEffect(.degrees(13), anchor: UnitPoint(x: 0.5, y: 1.2)).offset(x: 38)
+            }
+            if let b = pick("property-darkblue-2") {
+                CardView(cardId: b, width: cardWidth).shadow(color: Theme.ink.opacity(0.14), radius: 20, y: 18)
+                    .offset(y: -12)
             }
         }
-        .frame(height: cardWidth * 1.75)
-        .phaseAnimator([false, true]) { v, up in
-            v.offset(y: up ? -6 : 6)
-        } animation: { _ in .easeInOut(duration: 2) }
+        .padding(.bottom, 6)
+        .frame(height: height, alignment: .bottom)
         .accessibilityHidden(true)
     }
 }
 
-/// 背后的一团柔光
-struct Glow: View {
-    var color: Color = .white.opacity(0.12)
-    var size: CGFloat = 360
-
+struct H1: View {
+    let text: String
     var body: some View {
-        Circle()
-            .fill(RadialGradient(colors: [color, .clear], center: .center, startRadius: 0, endRadius: size / 2))
-            .frame(width: size, height: size)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        Text(text).font(.system(size: 40, weight: .bold)).tracking(-1.2).multilineTextAlignment(.center).foregroundStyle(Theme.ink)
     }
 }
 
-/// 页面标题 + 一行说明
-struct PageTitle: View {
-    let title: String
-    var subtitle: String?
-    var size: CGFloat = 26
-    var alignment: HorizontalAlignment = .center
-
+struct H2: View {
+    let text: String
     var body: some View {
-        VStack(alignment: alignment, spacing: 8) {
-            Text(title).font(.ui(size, .black)).foregroundStyle(.white)
-            if let subtitle {
-                Text(subtitle).font(.ui(14, .bold)).foregroundStyle(Theme.muted)
-            }
-        }
-        .multilineTextAlignment(alignment == .leading ? .leading : .center)
-        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .center)
+        Text(text).font(.system(size: 28, weight: .bold)).tracking(-0.5).multilineTextAlignment(.center).foregroundStyle(Theme.ink)
     }
 }
 
-/// 一排白色文字按钮（「扫粒子码 · 输房间号」）
-struct TextLinks: View {
-    let items: [(String, () -> Void)]
-
+/// 说明（网页端 .lede：17 灰，居中）
+struct Lede: View {
+    let text: String
     var body: some View {
-        HStack(spacing: 28) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                Button(item.0, action: item.1)
-                    .font(.ui(15, .heavy))
-                    .foregroundStyle(.white)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 44)
-            }
-        }
+        Text(text).font(.ui(17)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 380)
     }
 }
 
-/// 六格房间号（等人页显示、输入页编辑）
-struct CodeTiles: View {
+/// 房间号（网页端 .roomcode：等宽 30 粗、字距 .28em）
+struct RoomCodeText: View {
     let code: String
-    var cursor: Int? = nil
-    var tile: CGFloat = 46
-
-    @State private var blink = false
-
     var body: some View {
-        HStack(spacing: tile * 0.17) {
-            ForEach(0..<6, id: \.self) { i in
-                let chars = Array(code)
-                let ch = i < chars.count ? String(chars[i]) : ""
-                let filled = !ch.isEmpty
-                let current = cursor == i
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(filled || current ? Theme.paper : Color.white.opacity(0.08))
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(filled || current ? Theme.navy : Color.white.opacity(0.35), lineWidth: 2)
-                    if filled {
-                        Text(ch).font(.num(tile * 0.65)).foregroundStyle(Theme.navy)
-                    } else if current {
-                        Capsule().fill(Theme.navy).frame(width: 3, height: tile * 0.6).opacity(blink ? 0 : 1)
-                    }
-                }
-                .frame(width: tile, height: tile * 1.26)
-                .background {
-                    if filled {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.navy).offset(y: 3)
-                    } else if current {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.gold, lineWidth: 3).padding(-3)
-                    }
-                }
-            }
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.5).repeatForever()) { blink = true }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(code.isEmpty ? "房间号，还没输入" : "房间号 \(code.map(String.init).joined(separator: " "))")
+        Text(code)
+            .font(.system(size: 30, weight: .bold, design: .monospaced))
+            .tracking(8.4)
+            .foregroundStyle(Theme.ink)
+            .padding(.leading, 8.4)
+            .accessibilityLabel("房间号 \(code.map(String.init).joined(separator: " "))")
     }
 }
 
 /// 三个点依次跳（等待中）
 struct WaitingDots: View {
+    var color: Color = Theme.ink2
+
     var body: some View {
         TimelineView(.animation) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { i in
                     let p = (sin((t * 2 * .pi / 1.2) - Double(i) * 0.9) + 1) / 2
-                    Circle().fill(.white).frame(width: 7, height: 7).opacity(0.35 + 0.65 * p).offset(y: -3 * p)
+                    Circle().fill(color).frame(width: 6, height: 6).opacity(0.35 + 0.65 * p)
                 }
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// 页面顶上的提示（会话的重连、出错）：曜石黑底香槟字，出错是酒红
+struct SessionToast: View {
+    let session: GameSession
+
+    var body: some View {
+        ZStack {
+            if let n = session.notice {
+                Text(n.text)
+                    .font(.ui(14, .bold))
+                    .foregroundStyle(n.kind == .error ? .white : Theme.goldHi)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(n.kind == .error ? AnyShapeStyle(Theme.wineGrad) : AnyShapeStyle(Theme.ink)))
+                    .shadow(color: Theme.ink.opacity(0.12), radius: 8, y: 4)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { session.notice = nil }
+                    .task(id: n.id) {
+                        try? await Task.sleep(for: .seconds(2.8))
+                        if session.notice?.id == n.id { session.notice = nil }
+                    }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: session.notice?.id)
     }
 }

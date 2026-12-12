@@ -93,10 +93,24 @@ struct PlayerView: Decodable, Equatable, Identifiable {
     var gift: Int?
     var power: Int?
     var surge: Surge?
+    var stats: PlayerStats?
 
     var id: Int { index }
     /// 有几种颜色凑齐了整套（同色两套只算一种）
     var fullCount: Int { fullColors.count }
+}
+
+/// 一局的数据（结束页的表）
+struct PlayerStats: Decodable, Equatable {
+    var cardsPlayed: Int?
+    var received: Int?
+    var paid: Int?
+    var biggestHit: Int?
+    var steals: Int?
+    var setsStolen: Int?
+    var justSayNo: Int?
+    var bets: Int?
+    var betsWon: Int?
 }
 
 struct PropSet: Decodable, Equatable, Identifiable {

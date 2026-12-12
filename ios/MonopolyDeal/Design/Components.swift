@@ -1,193 +1,226 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 按钮
+// MARK: - 按钮（网页端 .btn：52 高的胶囊，按下缩一点）
 
-/// v12 的厚按钮：2 点藏青描边，下面垫一块 5 点高的藏青「底座」，按下去时整块沉下去
-struct ChunkyButtonStyle: ButtonStyle {
-    enum Kind { case primary, secondary, ghost, danger, special }
+struct WebButtonStyle: ButtonStyle {
+    enum Kind { case primary, plain, gold, alert }
     var kind: Kind = .primary
-    var height: CGFloat = 54
-    var expand = true
-    var radius: CGFloat = 18
+    var height: CGFloat = 52
+    var fontSize: CGFloat = 17
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && enabled
-        let solid = kind != .ghost && enabled
-        let depth: CGFloat = solid ? 5 : 0
-        ZStack {
-            if solid {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Theme.navy)
-                    .offset(y: depth)
-            }
-            configuration.label
-                .font(.ui(height >= 50 ? 17 : 15, .heavy))
-                .foregroundStyle(foreground)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: expand ? .infinity : nil, minHeight: height)
-                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
-                .overlay {
-                    if solid {
-                        RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.navy, lineWidth: 2)
-                    } else if kind == .ghost {
-                        RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(enabled ? 0.55 : 0.25), lineWidth: 2)
-                    }
-                }
-                .offset(y: pressed ? depth - 1 : 0)
-        }
-        .padding(.bottom, depth)
-        .contentShape(Rectangle())
-        .animation(.spring(response: 0.18, dampingFraction: 0.7), value: pressed)
-    }
-
-    private var fill: AnyShapeStyle {
-        guard enabled else { return AnyShapeStyle(Color.white.opacity(0.16)) }
-        switch kind {
-        case .primary: return AnyShapeStyle(LinearGradient(colors: [Theme.goldLight, Theme.goldDeep], startPoint: .top, endPoint: .bottom))
-        case .secondary: return AnyShapeStyle(Theme.paper)
-        case .ghost: return AnyShapeStyle(Color.white.opacity(0.08))
-        case .danger: return AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xff7a6e), Color(hex: 0xe2483d)], startPoint: .top, endPoint: .bottom))
-        case .special: return AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xa78bfa), Color(hex: 0x8b5cf6)], startPoint: .top, endPoint: .bottom))
-        }
+        let pressed = configuration.isPressed
+        configuration.label
+            .font(.ui(fontSize, .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background(Capsule().fill(fill(pressed)))
+            .contentShape(Capsule())
+            .scaleEffect(pressed ? 0.97 : 1)
+            .opacity(enabled ? 1 : 0.4)
+            .animation(.easeOut(duration: 0.16), value: pressed)
     }
 
     private var foreground: Color {
-        guard enabled else { return .white.opacity(0.55) }
         switch kind {
-        case .primary, .secondary: return Theme.navy
-        case .ghost, .danger, .special: return .white
+        case .primary, .alert: return .white
+        case .plain, .gold: return Theme.ink
+        }
+    }
+
+    private func fill(_ pressed: Bool) -> AnyShapeStyle {
+        switch kind {
+        case .primary: return AnyShapeStyle(pressed ? Theme.wineDown : Theme.wine)
+        case .alert: return AnyShapeStyle(Theme.wineGrad)
+        case .plain: return AnyShapeStyle(pressed ? Theme.mist2 : Theme.mist)
+        case .gold: return AnyShapeStyle(Theme.goldFace)
         }
     }
 }
 
-extension ButtonStyle where Self == ChunkyButtonStyle {
-    static var primary: ChunkyButtonStyle { ChunkyButtonStyle(kind: .primary) }
-    static var secondary: ChunkyButtonStyle { ChunkyButtonStyle(kind: .secondary) }
-    static var ghost: ChunkyButtonStyle { ChunkyButtonStyle(kind: .ghost) }
-    static func chunky(_ kind: ChunkyButtonStyle.Kind, height: CGFloat = 54, expand: Bool = true) -> ChunkyButtonStyle {
-        ChunkyButtonStyle(kind: kind, height: height, expand: expand)
+extension ButtonStyle where Self == WebButtonStyle {
+    static var wine: WebButtonStyle { WebButtonStyle(kind: .primary) }
+    static var mist: WebButtonStyle { WebButtonStyle(kind: .plain) }
+    static var gold: WebButtonStyle { WebButtonStyle(kind: .gold) }
+    static var alert: WebButtonStyle { WebButtonStyle(kind: .alert) }
+    static func web(_ kind: WebButtonStyle.Kind, height: CGFloat = 52, fontSize: CGFloat = 17) -> WebButtonStyle {
+        WebButtonStyle(kind: kind, height: height, fontSize: fontSize)
     }
 }
 
-/// 台呢上的圆形图标钮（聊天、菜单、关闭）
-struct RoundIconButton: View {
+/// 下划线文字按钮（网页端 .link：金色下划线）
+struct LinkButton: View {
+    let title: String
+    var color: Color = Theme.ink
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(16))
+                .foregroundStyle(color)
+                .underline(true, color: Theme.gold)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 圆形浅灰按钮（网页端 .dock .round）
+struct RoundButton: View {
     let symbol: String
-    var size: CGFloat = 40
-    var label: String
+    let label: String
+    var size: CGFloat = 44
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size * 0.42, weight: .bold))
-                .foregroundStyle(.white)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(Theme.ink)
                 .frame(width: size, height: size)
-                .background(Circle().fill(Theme.veil))
+                .background(Circle().fill(Theme.mist))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 }
 
-// MARK: - 小部件
+// MARK: - 输入框、分段（网页端 .field、.seg）
 
-/// 浅底小胶囊：「手牌 5」「银行 $8M」
-struct Chip: View {
+struct FieldLabel: View {
     let text: String
-    var icon: String?
-    var tint: Color = Theme.veil
-    var foreground: Color = .white
-
     var body: some View {
-        HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).font(.system(size: 11, weight: .bold)) }
-            Text(text).font(.ui(12, .heavy))
-        }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 9)
-        .frame(height: 24)
-        .background(Capsule().fill(tint))
+        Text(text).font(.ui(13)).foregroundStyle(Theme.ink2).padding(.leading, 4).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// 还能出几张：亮着的是剩下的次数
-struct PlayPips: View {
-    let left: Int
-    let max: Int
+struct WebTextFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .font(.ui(17))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.mist))
+    }
+}
+
+struct Segmented: View {
+    let options: [(String, String)]
+    @Binding var value: String
+
+    var body: some View {
+        GeometryReader { g in
+            let w = (g.size.width - 6) / CGFloat(max(options.count, 1))
+            let idx = options.firstIndex { $0.0 == value } ?? 0
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.mist)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Theme.paper)
+                    .shadow(color: Theme.ink.opacity(0.1), radius: 4, y: 3)
+                    .frame(width: w, height: 44)
+                    .offset(x: 3 + CGFloat(idx) * w)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: idx)
+                HStack(spacing: 0) {
+                    ForEach(options, id: \.0) { opt in
+                        Button {
+                            Haptics.select()
+                            value = opt.0
+                        } label: {
+                            Text(opt.1)
+                                .font(.ui(15, .semibold))
+                                .foregroundStyle(value == opt.0 ? Theme.ink : Theme.ink2)
+                                .frame(width: w, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(value == opt.0 ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 3)
+            }
+        }
+        .frame(height: 50)
+    }
+}
+
+// MARK: - 小部件
+
+/// 手牌张数：一张小牌背 + ×N（网页端 .hc）
+struct HandCountChip: View {
+    let count: Int
+    var over = false
 
     var body: some View {
         HStack(spacing: 5) {
-            ForEach(0..<Swift.max(max, 0), id: \.self) { i in
-                Circle()
-                    .fill(i < left ? Theme.gold : Color.white.opacity(0.22))
-                    .overlay(Circle().strokeBorder(i < left ? Theme.navy : .clear, lineWidth: 1.5))
-                    .frame(width: 11, height: 11)
+            CardView(cardId: nil, width: 16, shadow: false)
+                .shadow(color: Theme.ink.opacity(0.18), radius: 1.5, x: -1)
+            Text("×\(count)")
+                .font(.num(13, .semibold))
+                .foregroundStyle(over ? .white : Theme.ink2)
+                .padding(.horizontal, over ? 6 : 0)
+                .background(Capsule().fill(over ? Theme.wine : .clear))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Theme.paper).shadow(color: Theme.ink.opacity(0.08), radius: 4, y: 2))
+        .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1))
+        .accessibilityElement()
+        .accessibilityLabel("手牌 \(count) 张")
+    }
+}
+
+/// 赢需要几套：一格一套，凑齐的那格涂成那套的颜色（网页端 .slots）
+struct SetSlots: View {
+    let full: [String]
+    let need: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<max(need, 1), id: \.self) { k in
+                Capsule()
+                    .fill(k < full.count ? Theme.propertyColor(full[k]) : Theme.mist2)
+                    .frame(width: 22, height: 10)
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("还能出 \(left) 张")
+        .accessibilityLabel("已凑齐 \(min(full.count, need)) / \(need) 套")
     }
 }
 
-/// 头像：名字的第一个字，底色按座位
-struct Avatar: View {
-    let name: String
-    var seat: Int
-    var size: CGFloat = 36
-    var online = true
+/// 转圈
+struct Spinner: View {
+    var color: Color = Theme.ink2
+    @State private var spin = false
 
     var body: some View {
-        Text(String(name.prefix(1)))
-            .font(.ui(size * 0.46, .heavy))
-            .foregroundStyle(Theme.navy)
-            .frame(width: size, height: size)
-            .background(Circle().fill(seat == 0 ? Theme.goldLight : Color(hex: 0xa7dbf2)))
-            .overlay(Circle().strokeBorder(Theme.navy, lineWidth: 2))
-            .overlay(alignment: .bottomTrailing) {
-                Circle().fill(online ? Theme.mint : Color.gray)
-                    .frame(width: size * 0.3, height: size * 0.3)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-            }
+        Circle()
+            .trim(from: 0, to: 0.75)
+            .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .frame(width: 14, height: 14)
+            .rotationEffect(.degrees(spin ? 360 : 0))
+            .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { spin = true } }
+            .accessibilityHidden(true)
     }
 }
 
-/// 页面顶部的提示条（出错、重连、超时）
-struct NoticeBanner: View {
-    let notice: GameSession.Notice
-
+/// 页面上的出错提示（网页端 .note：酒红底白字）
+struct NoteLabel: View {
+    let text: String
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 14, weight: .bold))
-            Text(notice.text).font(.ui(14, .heavy)).multilineTextAlignment(.leading)
-        }
-        .foregroundStyle(notice.kind == .error ? .white : Theme.navy)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Capsule().fill(background))
-        .overlay(Capsule().strokeBorder(Theme.navy, lineWidth: 2))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-    }
-
-    private var icon: String {
-        switch notice.kind {
-        case .info: return "info.circle.fill"
-        case .ok: return "checkmark.circle.fill"
-        case .warn: return "clock.fill"
-        case .error: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    private var background: Color {
-        switch notice.kind {
-        case .info: return Theme.paper
-        case .ok: return Color(hex: 0xc9f2d6)
-        case .warn: return Theme.goldLight
-        case .error: return Theme.danger
-        }
+        Text(text)
+            .font(.ui(14))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.wine))
     }
 }
 
@@ -197,13 +230,11 @@ struct NoticeBanner: View {
 enum Haptics {
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
-    private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
     private static let notify = UINotificationFeedbackGenerator()
     private static let pick = UISelectionFeedbackGenerator()
 
     static func tap() { guard Profile.haptics else { return }; light.impactOccurred() }
     static func thump() { guard Profile.haptics else { return }; medium.impactOccurred() }
-    static func snap() { guard Profile.haptics else { return }; rigid.impactOccurred(intensity: 0.8) }
     static func select() { guard Profile.haptics else { return }; pick.selectionChanged() }
     static func success() { guard Profile.haptics else { return }; notify.notificationOccurred(.success) }
     static func warning() { guard Profile.haptics else { return }; notify.notificationOccurred(.warning) }

@@ -619,6 +619,9 @@ final class GameSession {
 
     func rematch() { send(["t": "rematch"]) }
 
+    /// 对方离线超过时限：判自己获胜
+    func claimWin() { send(["t": "claim"]) }
+
     func emote(_ e: String) {
         if send(["t": "emote", "e": .string(e)]) { bubble = Bubble(seat: seat, text: e) }
     }

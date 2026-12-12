@@ -1,143 +1,119 @@
 import SwiftUI
+import DealCore
 
-/// 首页（v12 Home）：头像和名字、一扇牌、字标、「继续对局」、匹配 / 开房间两个大按钮、扫粒子码 / 输房间号
+/// 首页（网页端 homeHTML）：三张牌、标题、说明、继续上一局、名字、规则（平衡 / 官方）、全球匹配、创建房间；
+/// 下面是输房间码加入（也能粘贴邀请链接），App 多一个「扫粒子码」
 struct HomeView: View {
     @Environment(AppModel.self) private var app
-    @State private var renaming = false
-    @State private var draftName = ""
-    @State private var settings = false
+    @State private var code = ""
+    @State private var codeError: String?
+    @FocusState private var focus: Field?
+
+    enum Field { case name, code }
 
     var body: some View {
-        GeometryReader { g in
-            let compact = g.size.height < 700
-            VStack(spacing: 0) {
-                topBar
-                Spacer(minLength: compact ? 4 : 12)
-                ZStack {
-                    Glow(size: 380)
-                    HeroFan(cardWidth: compact ? 74 : 92)
+        @Bindable var app = app
+        WebPage {
+            Hero()
+            H1(text: "Monopoly Deal")
+            Lede(text: "两个人，一副牌。匹配全球玩家，或建房间邀请朋友。")
+            if let r = app.resumable { resume(r) }
+            VStack(spacing: 12) {
+                VStack(spacing: 6) {
+                    FieldLabel(text: "你的名字")
+                    TextField("对方会看到这个名字", text: $app.name)
+                        .textFieldStyle(WebTextFieldStyle())
+                        .focused($focus, equals: .name)
+                        .submitLabel(.done)
                 }
-                .frame(height: compact ? 150 : 200)
-                Logo(size: compact ? 36 : 44).padding(.top, compact ? 6 : 14)
-                Text("双人卡牌对战")
-                    .font(.ui(14, .bold))
-                    .tracking(2)
-                    .foregroundStyle(Theme.muted)
-                    .padding(.top, 14)
-                Spacer(minLength: 12)
-                if let r = app.resumable { resumeButton(r).padding(.bottom, 16) }
-                VStack(spacing: 12) {
-                    Button {
-                        Haptics.tap()
-                        Task { await app.quickMatch() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if app.working { ProgressView().tint(Theme.navy) }
-                            Text("和全球玩家匹配")
-                        }
+                Segmented(options: [("balanced", "平衡规则"), ("official", "官方规则")], value: $app.preset)
+                Text(app.preset == "balanced" ? "先手第一回合不摸牌，抵消先手优势。" : "和实体卡牌一样：先手第一回合也摸 2 张。")
+                    .font(.ui(13))
+                    .foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 4)
+                Button {
+                    focus = nil
+                    Task { await app.quickMatch() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe").font(.system(size: 17, weight: .semibold))
+                        Text("与全球玩家匹配")
                     }
-                    .buttonStyle(.chunky(.primary, height: 60))
-                    Button("创建房间，邀请朋友") {
-                        Haptics.tap()
-                        Task { await app.createRoom() }
-                    }
-                    .buttonStyle(.chunky(.secondary, height: 56))
                 }
-                .disabled(app.working)
-                TextLinks(items: [
-                    ("扫粒子码", { app.error = nil; app.screen = .scan }),
-                    ("输房间号", { app.error = nil; app.screen = .code }),
-                ])
-                .padding(.top, 14)
-                Spacer(minLength: compact ? 8 : 24)
+                .buttonStyle(.gold)
+                Button("创建房间") {
+                    focus = nil
+                    Task { await app.createRoom() }
+                }
+                .buttonStyle(.wine)
+                if let e = app.error { NoteLabel(text: e) }
             }
-            .padding(.horizontal, 24)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
-        }
-        .background(FeltBackground())
-        .overlay(alignment: .top) {
-            if let e = app.error {
-                NoticeBanner(notice: .init(text: e, kind: .error))
-                    .padding(.top, 8)
-                    .padding(.horizontal, 16)
-                    .onTapGesture { app.error = nil }
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            .disabled(app.working)
+            .opacity(app.working ? 0.6 : 1)
+            VStack(spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(spacing: 6) {
+                        FieldLabel(text: "收到了房间码？")
+                        TextField("6 位房间码，或粘贴邀请链接", text: $code)
+                            .textFieldStyle(WebTextFieldStyle())
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .code)
+                            .submitLabel(.join)
+                            .onSubmit(joinCode)
+                    }
+                    Button("加入", action: joinCode)
+                        .buttonStyle(.mist)
+                        .frame(width: 84)
+                }
+                if let e = codeError { NoteLabel(text: e) }
+                Button {
+                    focus = nil
+                    app.error = nil
+                    app.screen = .scan
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "viewfinder").font(.system(size: 17, weight: .semibold))
+                        Text("扫对方的粒子码加入")
+                    }
+                }
+                .buttonStyle(.mist)
             }
+            .padding(.top, 8)
         }
-        .animation(.snappy, value: app.error)
-        .alert("你的名字", isPresented: $renaming) {
-            TextField("最多 16 个字", text: $draftName)
-            Button("好") { if !draftName.trimmingCharacters(in: .whitespaces).isEmpty { app.name = draftName } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("对手会看到这个名字")
-        }
-        .sheet(isPresented: $settings) { SettingsSheet().presentationDetents([.medium]) }
+        .onTapGesture { focus = nil }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                draftName = app.name
-                renaming = true
-            } label: {
-                HStack(spacing: 10) {
-                    Avatar(name: app.name, seat: 0, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.name).font(.ui(15, .black)).foregroundStyle(.white)
-                        Text("点这里改名字").font(.ui(11, .bold)).foregroundStyle(Theme.muted)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("名字：\(app.name)，点按改名")
-            Spacer()
-            RoundIconButton(symbol: "gearshape.fill", label: "设置") { settings = true }
-        }
-        .frame(height: 44)
-        .padding(.top, 8)
-    }
-
-    private func resumeButton(_ r: AppModel.Resumable) -> some View {
+    private func resume(_ r: AppModel.Resumable) -> some View {
         Button {
-            Haptics.tap()
             Task { await app.resume() }
         } label: {
-            HStack(spacing: 10) {
-                Avatar(name: r.opponent, seat: 1, size: 32)
-                Text(r.started ? "继续和 \(r.opponent) 的对局" : "回到房间 \(r.roomId)")
-                    .font(.ui(15, .black))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .heavy))
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.started ? "继续和 \(r.opponent) 的对局" : "回到上一个房间").font(.ui(17, .semibold))
+                    Text("房间 \(r.roomId)").font(.ui(13)).foregroundStyle(Theme.ink2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink3)
             }
-            .foregroundStyle(Theme.navy)
-            .padding(.horizontal, 14)
-            .frame(height: 56)
-            .background(Capsule().fill(Color.white.opacity(0.94)))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 64)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.mist))
         }
         .buttonStyle(.plain)
     }
-}
 
-/// 设置：声音、触感
-struct SettingsSheet: View {
-    @State private var haptics = Profile.haptics
-    @State private var sound = Profile.sound
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Toggle("触感", isOn: $haptics).onChange(of: haptics) { _, v in Profile.haptics = v }
-                Toggle("声音", isOn: $sound).onChange(of: sound) { _, v in Profile.sound = v }
-                Section {
-                    LabeledContent("对战服务", value: Config.api.host ?? "")
-                    LabeledContent("战绩", value: "\(Profile.matchRecord.w) 胜 / \(Profile.matchRecord.g) 局")
-                }
-            }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
+    private func joinCode() {
+        focus = nil
+        guard let c = RoomCode.parse(code) else {
+            codeError = code.isEmpty ? "先输入房间码" : "房间码是 6 位字母和数字（没有 0、O、1、I）"
+            return
+        }
+        codeError = nil
+        Task {
+            if !(await app.join(c)) { codeError = app.error; app.error = nil }
         }
     }
 }

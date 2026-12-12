@@ -26,25 +26,33 @@ struct ScanView: View {
 
             VStack(spacing: 0) {
                 HStack {
-                    RoundIconButton(symbol: "xmark", label: "关闭") { close() }
+                    RoundButton(symbol: "xmark", label: "关闭") { close() }
                     Spacer()
                     if scanner?.camera?.hasTorch == true {
-                        RoundIconButton(symbol: torch ? "flashlight.on.fill" : "flashlight.off.fill", label: "手电筒") { toggleTorch() }
+                        RoundButton(symbol: torch ? "flashlight.on.fill" : "flashlight.off.fill", label: "手电筒") { toggleTorch() }
                     }
                 }
                 .padding(.top, 8)
-                PageTitle(title: "对准朋友手机上的粒子云", subtitle: statusText, size: 22).padding(.top, 20)
+                VStack(spacing: 8) {
+                    Text("对准对方屏幕上的粒子云").font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
+                    Text(statusText).font(.ui(15)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+                }
+                .padding(.top, 18)
                 Spacer()
                 viewfinder
                 Spacer()
                 if let found {
                     foundToast(found).transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let e = app.error {
-                    Text(e).font(.ui(14, .heavy)).foregroundStyle(Theme.goldLight).multilineTextAlignment(.center)
+                    NoteLabel(text: e)
                 }
-                TextLinks(items: [("扫不出来？输房间号", { close(to: .code) })]).padding(.vertical, 18)
+                Button("扫不出来？输房间号") { close() }
+                    .font(.ui(16))
+                    .foregroundStyle(.white)
+                    .frame(minHeight: 44)
+                    .padding(.vertical, 12)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.75), value: found)
         .task { await startCamera() }
@@ -76,7 +84,7 @@ struct ScanView: View {
                 .scaleEffect(pulse ? 1.03 : 1)
             Circle()
                 .trim(from: 0, to: 0.18)
-                .stroke(Theme.gold, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .stroke(Theme.goldHi, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .frame(width: 232, height: 232)
                 .rotationEffect(.degrees(pulse ? 360 : 0))
                 .opacity(found == nil && camState == .running ? 1 : 0)
@@ -89,18 +97,18 @@ struct ScanView: View {
 
     private func foundToast(_ code: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.mint)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(Theme.emerald)
             VStack(alignment: .leading, spacing: 2) {
-                Text("找到啦！").font(.ui(16, .black))
-                Text("\(code) · 正在入座").font(.ui(13, .bold)).foregroundStyle(Theme.navy.opacity(0.7))
+                Text("找到啦！").font(.ui(17, .semibold))
+                Text("房间 \(code) · 正在入座").font(.ui(13)).foregroundStyle(Theme.ink2)
             }
             Spacer()
-            ProgressView().tint(Theme.navy)
+            ProgressView().tint(Theme.ink2)
         }
-        .foregroundStyle(Theme.navy)
+        .foregroundStyle(Theme.ink)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.paper))
-        .shadow(color: .black.opacity(0.4), radius: 20, y: 12)
+        .shadow(color: .black.opacity(0.3), radius: 20, y: 12)
     }
 
     private func startCamera() async {
@@ -130,10 +138,10 @@ struct ScanView: View {
         }
     }
 
-    private func close(to screen: AppModel.Screen = .home) {
+    private func close() {
         scanner?.stop()
         app.error = nil
-        app.screen = screen
+        app.screen = .home
     }
 
     private func toggleTorch() {

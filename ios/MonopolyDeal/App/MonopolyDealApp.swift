@@ -28,8 +28,6 @@ struct RootView: View {
             switch app.screen {
             case .home:
                 HomeView().transition(.opacity)
-            case .code:
-                CodeEntryView().transition(.move(edge: .bottom).combined(with: .opacity))
             case .scan:
                 ScanView().transition(.opacity)
             case .room:

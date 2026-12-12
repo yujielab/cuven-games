@@ -91,6 +91,12 @@ enum Profile {
 
     // MARK: 设置
 
+    /// 规则：balanced（平衡，先手第一回合不摸牌）/ official（官方）
+    static var preset: String {
+        get { d.string(forKey: "md.preset") ?? "balanced" }
+        set { d.set(newValue, forKey: "md.preset") }
+    }
+
     static var haptics: Bool {
         get { d.object(forKey: "md.haptics") as? Bool ?? true }
         set { d.set(newValue, forKey: "md.haptics") }

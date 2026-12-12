@@ -43,8 +43,9 @@ enum API {
         return URLSession(configuration: c)
     }()
 
-    static func createRoom(name: String) async throws -> Seat {
-        try await call("/api/rooms", body: ["name": name])
+    /// 创建房间。claim：一串随机数，换了设备 / 清了缓存时凭它拿回座位（和网页端一样每次随机）
+    static func createRoom(name: String, preset: String) async throws -> Seat {
+        try await call("/api/rooms", body: ["name": name, "preset": preset, "claim": GameSession.randomHex(16)])
     }
 
     static func room(_ code: String) async throws -> RoomPeek {
@@ -52,13 +53,14 @@ enum API {
     }
 
     static func join(_ code: String, name: String, token: String?) async throws -> Seat {
-        var body: [String: Any] = ["name": name]
+        var body: [String: Any] = ["name": name, "claim": GameSession.randomHex(16)]
         if let token { body["token"] = token }
         return try await call("/api/rooms/\(code)/join", body: body)
     }
 
-    static func match(name: String, pid: String, record: MatchRecord) async throws -> Seat {
-        try await call("/api/match", body: ["name": name, "pid": pid, "rec": ["g": record.g, "w": record.w, "streak": record.streak]])
+    static func match(name: String, pid: String, record: MatchRecord, preset: String) async throws -> Seat {
+        try await call("/api/match", body: ["name": name, "pid": pid, "preset": preset, "claim": GameSession.randomHex(16),
+                                            "rec": ["g": record.g, "w": record.w, "streak": record.streak]])
     }
 
     static func cancelMatch(roomId: String) async {
