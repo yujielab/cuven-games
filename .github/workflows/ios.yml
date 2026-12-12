@@ -18,15 +18,14 @@ on:
 permissions:
   contents: write
 
-# 新推送排在正在跑的那次后面（不取消它：截图那一步要跑十几分钟），排队的只留最新的一次
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: false
-
+# 两个任务各自排队：编 IPA（几分钟）不等截图（十几分钟）；新推送取消正在编的 IPA，截图则排在正在跑的那次后面
 jobs:
   ipa:
     runs-on: xcode-27
     timeout-minutes: 45
+    concurrency:
+      group: ios-ipa-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -120,6 +119,9 @@ jobs:
   preview:
     runs-on: xcode-27
     timeout-minutes: 60
+    concurrency:
+      group: ios-preview-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
