@@ -1,0 +1,10 @@
+# XcodeGen 现生成的工程、构建产物
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+build/
+.build/
+Core/.build/
+Core/.swiftpm/
+*.ipa
+xcuserdata/

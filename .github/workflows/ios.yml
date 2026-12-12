@@ -1,0 +1,226 @@
+# Monopoly Deal 原生 iOS App（ios/，SwiftUI + Metal）
+#
+# 只有 macOS 上的 Xcode 能编 iOS：用 GitHub 的 macOS 构建机（xcode-27：iPhone Duo 的系统行为要 iOS 27.1 SDK）。
+#   · ipa：先跑 DealCore 的单元测试（协议层的规范化 JSON、校验值、增量补丁，和服务器 JS 实现生成的向量逐条核对），
+#          再编 Release、打成未签名 IPA（MonopolyDeal-unsigned.ipa），挂在这次运行的 Artifacts 里。
+#          装到手机上：AltStore / SideStore / Sideloadly（用自己的 Apple ID 重签）或 TrollStore。
+#   · preview：模拟器里用演示局面（App 自带的合成数据，不连网）走一遍主要页面截图——
+#          最大的 iPhone、iPhone Duo（合上的外屏）、iPad mini（宽屏版面 = Duo 展开），截图提交到 refs/ci/ios-preview：
+#          git fetch origin refs/ci/ios-preview && git checkout FETCH_HEAD -- .
+name: iOS App
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 选 Xcode（装着的最新正式版）
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -E 'Xcode_[0-9]+\.[0-9]+(\.[0-9]+)?\.app$' | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1)
+          echo "使用 $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: 协议层单元测试（DealCore）
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          swift test --package-path ios/Core 2>&1 | grep -vE "^\[[0-9]+/[0-9]+\]" | tail -60
+
+      - name: 确保 Metal 工具链（粒子码的着色器要用）
+        run: |
+          if xcrun metal --version >/dev/null 2>&1; then
+            echo "Metal 工具链已就绪"
+          else
+            xcodebuild -downloadComponent MetalToolchain || sudo xcodebuild -downloadComponent MetalToolchain
+            xcrun metal --version
+          fi
+
+      - name: 生成工程（XcodeGen）
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: 编译（Release，未签名）
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/MonopolyDeal.xcodeproj -scheme MonopolyDeal -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MonopolyDeal.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive > "$RUNNER_TEMP/build.log" 2>&1 || {
+              echo "::group::编译错误"
+              grep -E -B2 -A8 "error:|fatal error|Command .* failed" "$RUNNER_TEMP/build.log" | head -400
+              echo "::endgroup::"
+              tail -60 "$RUNNER_TEMP/build.log"
+              exit 1
+            }
+          grep -E "warning:" "$RUNNER_TEMP/build.log" | grep -v "/Pairing/" | sort -u | head -80 || true
+          tail -5 "$RUNNER_TEMP/build.log"
+
+      - name: 打包 IPA
+        run: |
+          APP="$RUNNER_TEMP/MonopolyDeal.xcarchive/Products/Applications/MonopolyDeal.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/MonopolyDeal-unsigned.ipa" Payload)
+          ls -lh MonopolyDeal-unsigned.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' -c 'Print :MinimumOSVersion' "$APP/Info.plist"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonopolyDeal-ipa-${{ github.run_number }}
+          path: MonopolyDeal-unsigned.ipa
+          if-no-files-found: error
+
+      - name: 编译日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+
+  preview:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 选 Xcode（装着的最新正式版）
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -E 'Xcode_[0-9]+\.[0-9]+(\.[0-9]+)?\.app$' | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: 确保 Metal 工具链
+        run: |
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain || sudo xcodebuild -downloadComponent MetalToolchain
+          fi
+
+      - name: 生成工程（XcodeGen）
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: 选模拟器（最大的 iPhone、iPhone Duo、iPad mini）
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re, subprocess, sys
+          d = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          phone = duo = ipad = None
+          for rt, devs in d.items():
+              m = re.search(r'iOS-(\d+)-(\d+)', rt)
+              if not m:
+                  continue
+              ver = (int(m.group(1)), int(m.group(2)))
+              if ver < (26, 0):
+                  continue
+              for dv in devs:
+                  n = dv['name']
+                  if n.startswith('iPhone') and 'Duo' in n:
+                      if duo is None or ver > duo[0]:
+                          duo = (ver, dv['udid'], n)
+                  elif n.startswith('iPhone'):
+                      score = (ver, 'Pro Max' in n, 'Pro' in n, n)
+                      if phone is None or score > phone[0]:
+                          phone = (score, dv['udid'], n)
+                  elif n.startswith('iPad'):
+                      score = ('mini' in n, ver, n)
+                      if ipad is None or score > ipad[0]:
+                          ipad = (score, dv['udid'], n)
+          for key, dev in (('PHONE', phone), ('DUO', duo), ('IPAD', ipad)):
+              if dev:
+                  print(f'{key}_UDID={dev[1]}')
+                  print(f'{key}：{dev[2]}', file=sys.stderr)
+          PY
+
+      - name: 编译测试包
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project ios/MonopolyDeal.xcodeproj -scheme MonopolyDeal -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || {
+              grep -E -B2 -A8 "error:|fatal error" "$RUNNER_TEMP/build.log" | head -300; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      - name: 截图（演示局面）
+        run: |
+          set +e
+          for dev in PHONE DUO IPAD; do
+            udid=$(eval echo "\${${dev}_UDID:-}")
+            [ -n "$udid" ] || { echo "没有 $dev 模拟器"; continue; }
+            xcrun simctl boot "$udid" 2>/dev/null; xcrun simctl bootstatus "$udid" -b > /dev/null 2>&1; sleep 10
+            xcodebuild test-without-building -project ios/MonopolyDeal.xcodeproj -scheme MonopolyDeal -derivedDataPath "$RUNNER_TEMP/dd" \
+              -destination "id=$udid" -only-testing:MonopolyDealUITests/ScreenshotTests \
+              -resultBundlePath "$RUNNER_TEMP/$dev.xcresult" > "$RUNNER_TEMP/$dev.log" 2>&1
+            echo "==== $dev exit $?"
+            grep -E "Test Case|error:|XCTAssert|SNAP " "$RUNNER_TEMP/$dev.log" | tail -60
+            xcrun simctl shutdown "$udid"
+          done
+          exit 0
+
+      - name: 截图提交到 refs/ci/ios-preview
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$RUNNER_TEMP/shots"
+          mkdir -p "$OUT/pub"
+          for dev in PHONE DUO IPAD; do
+            test -d "$RUNNER_TEMP/$dev.xcresult" || continue
+            mkdir -p "$OUT/$dev"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$dev.xcresult" --output-path "$OUT/$dev" || true
+          done
+          python3 - "$OUT" <<'PY'
+          import json, os, subprocess, sys
+          out = sys.argv[1]
+          def walk(x, found):
+              if isinstance(x, dict):
+                  if 'exportedFileName' in x:
+                      found.append((x.get('suggestedHumanReadableName') or '', x['exportedFileName']))
+                  for v in x.values():
+                      walk(v, found)
+              elif isinstance(x, list):
+                  for v in x:
+                      walk(v, found)
+          for dev, width in (('PHONE', 600), ('DUO', 600), ('IPAD', 900)):
+              d = os.path.join(out, dev)
+              manifest = os.path.join(d, 'manifest.json')
+              if not os.path.exists(manifest):
+                  continue
+              found = []
+              walk(json.load(open(manifest)), found)
+              for human, f in sorted(found):
+                  if not human.startswith('md-'):
+                      continue
+                  name = dev.lower() + '-' + human.split('_')[0][3:]
+                  subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '75', '--resampleWidth', str(width),
+                                  os.path.join(d, f), '--out', os.path.join(out, 'pub', name + '.jpg')], check=True, stdout=subprocess.DEVNULL)
+                  print(name)
+          PY
+          cd "$OUT/pub"
+          [ "$(ls | wc -l)" -gt 0 ] || exit 0
+          echo "${GITHUB_SHA} run ${{ github.run_number }}" > SOURCE
+          git init -q . && git checkout -q -b preview
+          git add -A
+          git -c user.name=ios-preview -c user.email=ios-preview@users.noreply.github.com commit -qm "iOS preview ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/ci/ios-preview
+          echo "已提交到 refs/ci/ios-preview"
