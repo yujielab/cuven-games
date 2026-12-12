@@ -40,6 +40,16 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// 横过来：iPad 上就是宽屏两栏（Duo 展开横拿）的版面；iPhone 只支持竖屏，转了也不变
+    func testLandscape() {
+        let app = launch("game")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: 1.5)
+        snap(app, "md-game-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        app.terminate()
+    }
+
     func testGameInteractions() {
         let app = launch("game")
         // 点一张租金卡：选中抬起，操作条变成「收租」
