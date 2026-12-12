@@ -18,9 +18,10 @@ on:
 permissions:
   contents: write
 
+# 新推送排在正在跑的那次后面（不取消它：截图那一步要跑十几分钟），排队的只留最新的一次
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ipa:
@@ -90,6 +91,23 @@ jobs:
           name: MonopolyDeal-ipa-${{ github.run_number }}
           path: MonopolyDeal-unsigned.ipa
           if-no-files-found: error
+
+      # 构建产物（Artifacts）要登录 GitHub、而且是 zip；另外提交一份到 refs/ci/ios-ipa（不是分支），
+      # 直接取 .ipa：git fetch origin refs/ci/ios-ipa && git checkout FETCH_HEAD -- MonopolyDeal-unsigned.ipa
+      - name: IPA 提交到 refs/ci/ios-ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          D="$RUNNER_TEMP/ipa-ref"
+          mkdir -p "$D"
+          cp MonopolyDeal-unsigned.ipa "$D/"
+          cd "$D"
+          echo "${GITHUB_SHA} ${GITHUB_REF_NAME} run ${{ github.run_number }}" > SOURCE
+          git init -q . && git checkout -q -b ipa
+          git add -A
+          git -c user.name=ios-build -c user.email=ios-build@users.noreply.github.com commit -qm "iOS IPA ${GITHUB_SHA::7} run ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/ci/ios-ipa
+          echo "已提交到 refs/ci/ios-ipa"
 
       - name: 编译日志（失败时）
         if: failure()
