@@ -81,6 +81,10 @@ struct GameScreen: View {
         .onChange(of: session.view?.isOver ?? false) { _, over in
             if over { table.open(.result) }
         }
+        .onAppear {
+            // 进来时已经结束了（重连、演示）：直接看结果
+            if session.view?.isOver == true { table.sheet = .result }
+        }
         .onChange(of: session.view?.players[safe: session.me]?.hand ?? []) { _, ids in
             // 点开的那张已经不在手里（打出去了、被弃了）：收起面板
             if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
