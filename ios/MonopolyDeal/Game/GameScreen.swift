@@ -51,6 +51,10 @@ final class TableState {
     var lastOpp: LastOpp?
     /// 拉开的地产区（网页端 S.zoneOpen）：哪一块、拉开了多少
     var zoneOpen: ZoneOpen?
+    /// 正在拖的手牌（拖牌出牌）
+    var drag: HandDrag?
+    /// 刚拖出去、等服务器结果的那张：先别回到手里
+    var dropped: Int?
 
     /// 收起拉开的地产区（点了别处、换了回合）
     func closeZone() {
@@ -258,6 +262,7 @@ struct ZoneReactions: ViewModifier {
                 // 点开的那张已经不在手里（打出去了、被弃了）：收起面板；选目标用的那张不在了：退出选目标
                 if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
                 if let t = table.target, !ids.contains(t.cardId) { table.target = nil }
+                if let d = table.dropped, !ids.contains(d) { table.dropped = nil }
             }
             .onChange(of: session.view?.turn.number) { _, _ in
                 // 换了回合：没选完的目标、倍率弧、拉开的地产区都收起
@@ -304,7 +309,8 @@ struct TopBar: View {
     var body: some View {
         let n = session.notice
         let _ = table.lastOpp   // 对方刚打了什么：变了就重画
-        let hint = table.target?.prompt ?? (PlayFlow.pickOn(session, table) ? table.pick.flatMap { PlayFlow.pickHint($0, session: session) } : nil)
+        let dragHint = table.drag.map { $0.target?.hint ?? "拖上桌打出，拖进银行存钱" }
+        let hint = dragHint ?? table.target?.prompt ?? (PlayFlow.pickOn(session, table) ? table.pick.flatMap { PlayFlow.pickHint($0, session: session) } : nil)
         let tone: StageText.Tone = n.map { $0.kind == .error ? .err : .note } ?? (hint != nil ? .base : StageText.tone(session))
         let text = n?.text ?? hint ?? StageText.line(session)
         let fg = fg(tone)

@@ -320,8 +320,9 @@ final class TableEngine {
             if inp.openKey == "opp" { opp.h += inp.openX }
             if inp.openKey == "me" { me.y -= inp.openX; me.h += inp.openX }
         }
-        let hand = TRect(x: 0, y: y, w: VW, h: handH)
-        let dock = TRect(x: 0, y: max(y + handH + css.gap, VH - dockH), w: VW, h: dockH)
+        // 出牌区、主按钮那一排：两边到安全区边上（网页端 margin: … calc(var(--safe-r) - var(--gpr)) … calc(var(--safe-l) - var(--gpl))）
+        let hand = TRect(x: safe.l, y: y, w: VW - safe.l - safe.r, h: handH)
+        let dock = TRect(x: safe.l, y: max(y + handH + css.gap, VH - dockH), w: VW - safe.l - safe.r, h: dockH)
         var bar = TRect(x: css.gpl, y: top.y + 3, w: VW - css.gpl - css.gpr, h: 44)
         if bar.w > 460 { bar.x = css.gpl + (bar.w - 460) / 2; bar.w = 460 }
         return VRects(top: top, bar: bar, opp: opp, mid: mid, me: me, hand: hand, dock: dock, pane: TRect(x: 0, y: 0, w: VW, h: VH),
@@ -355,7 +356,7 @@ final class TableEngine {
             if inp.openKey == "me" { me.y -= inp.openX; me.h += inp.openX }
         }
         let dockH = css.btn + safe.b + 6
-        let rw = paneW + (safe.r - css.gpr)
+        let rw = (VW - safe.r) - rx
         let dock = TRect(x: rx, y: VH - dockH, w: rw, h: dockH)
         let hand = TRect(x: rx, y: dock.y - handH, w: rw, h: handH)
         var bar = TRect(x: lx, y: top.y + 3, w: paneW, h: 44)

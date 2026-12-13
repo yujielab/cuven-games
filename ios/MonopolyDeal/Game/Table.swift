@@ -163,7 +163,9 @@ struct WebTable: View {
                 .frame(width: L.V.me.w, height: L.V.me.h, alignment: .topLeading)
                 .offset(x: L.V.me.x, y: L.V.me.y)
                 .zIndex(table.zoneOpen?.key == "me" ? 3 : 0)
-            HandLayer(session: session, table: table, L: L, hand: hand)
+            HandLayer(session: session, table: table, L: L, hand: hand,
+                      meBoxes: ItemBox.boxes(L.me, entries: meE, seat: session.me, key: "me"),
+                      oppBoxes: ItemBox.boxes(L.opp, entries: opE, seat: session.opponent, key: "opp"))
                 .frame(width: L.V.hand.w, height: L.V.hand.h, alignment: .topLeading)
                 .offset(x: L.V.hand.x, y: L.V.hand.y)
                 .zIndex(1)
@@ -206,6 +208,10 @@ struct WebTable: View {
                     .offset(x: L.V.dock.x + 10, y: L.V.dock.y + L.V.btn - h)
                     .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
                     .zIndex(32)
+            }
+            // 拖着的手牌（网页端 .ghost.drag，z-index 46）
+            if let d = table.drag {
+                DragGhost(d: d).zIndex(46)
             }
             // 说话气泡：挂在各自的手牌张数旁边（网页端 nameEl）
             if let zc = L.opp.zcount {
@@ -320,8 +326,10 @@ struct ZoneLayer: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            let dropZone = table.drag?.target?.mark == "zone:\(key)"
             RingShape(cmds: z.arcPath)
-                .stroke(mine ? TableColors.ringMe : TableColors.ringOpp, style: TableColors.dash)
+                .stroke(dropZone ? Theme.wine : mine ? TableColors.ringMe : TableColors.ringOpp,
+                        style: dropZone ? StrokeStyle(lineWidth: 2.5) : TableColors.dash)
                 .allowsHitTesting(false)
             if mine { grip }
             items
@@ -396,7 +404,8 @@ struct ZoneLayer: View {
                 if entries.indices.contains(it.index) {
                     let e = entries[it.index]
                     let look = table.target.map { TargetLook.of(e, $0, seat: mine ? session.me : session.opponent) } ?? TargetLook()
-                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, look: look, zstep: z.zstep)
+                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, look: look, zstep: z.zstep,
+                                 dropOn: table.drag?.target?.mark == "item:\(key):\(e.id)")
                         .frame(width: it.w, height: it.h, alignment: .topLeading)
                         .rotationEffect(.radians(it.ar), anchor: .top)
                         .offset(x: it.x, y: it.y)
@@ -499,6 +508,8 @@ struct ZoneItemView: View {
     var look = TargetLook()
     /// 一叠里每张错开多少（拉开地产区时变大）
     var zstep: Double = TableKit.zc
+    /// 拖着的牌正对着这一组（网页端 .set.drop / .bank.drop）：整叠浮起来一点、描一圈酒红
+    var dropOn = false
 
     var body: some View {
         let th = tw / Double(Theme.cardRatio)
@@ -509,9 +520,14 @@ struct ZoneItemView: View {
                 .background {
                     // 能选的那一组（网页端 .set.pick）：整叠浮起来一点、透出酒红的光
                     if look.pick { PickGlow(corner: tw * 0.075) }
+                    if dropOn {
+                        RoundedRectangle(cornerRadius: tw * 0.075).fill(Color.white)
+                            .padding(-3)
+                            .overlay(RoundedRectangle(cornerRadius: tw * 0.075 + 3).stroke(Theme.wine.opacity(0.45), lineWidth: 3).padding(-3))
+                    }
                 }
                 .projectionEffect(ProjectionTransform(quad.transform3D))
-                .offset(x: (item.w - item.stW) / 2, y: 22 + (look.pick ? -3 : 0))
+                .offset(x: (item.w - item.stW) / 2, y: 22 + (look.pick ? -3 : 0) + (dropOn ? -4 : 0))
             if !(item.tight && entry.cap.style == .mortgaged) {
                 CaptionView(cap: entry.cap, tight: item.tight, mine: mine)
                     .rotationEffect(.degrees(inv ? 180 : 0))
@@ -881,6 +897,9 @@ struct HandLayer: View {
     let table: TableState
     let L: TableLayout
     let hand: [Int]
+    /// 桌上各项在屏幕上的外框（拖牌时看松在哪儿）
+    var meBoxes: [ItemBox] = []
+    var oppBoxes: [ItemBox] = []
 
     var body: some View {
         let H = L.hand
@@ -935,19 +954,49 @@ struct HandLayer: View {
         let g = myMain ? (h?.play).map { Gain.best($0) } ?? 0 : 0
         let bets = !((h?.play?.bets ?? []).isEmpty)
         let dim = table.target != nil
+        let away = table.drag?.id == id || table.dropped == id
         return CardView(cardId: id, width: c.w)
             .overlay(alignment: .topLeading) {
                 if g > 0 { GainBadge(gain: g, best: bets, w: c.w, h: c.h, tight: tight) }
             }
             .shadow(color: sel ? Theme.ink.opacity(0.18) : .clear, radius: 14, y: 14)
-            .opacity(dim ? 0.3 : muted ? 0.55 : 1)
+            .opacity(away ? 0 : dim ? 0.3 : muted ? 0.55 : 1)
             .scaleEffect(sel ? 1.03 : 1, anchor: .bottom)
             .rotationEffect(.degrees(sel ? 0 : c.r), anchor: .bottom)
             .offset(x: c.left, y: c.top + (sel ? c.y - 18 : c.y))
             .onTapGesture { PlayFlow.tapHand(id, session: session, table: table) }
+            .simultaneousGesture(drag(id, c))
             .accessibilityLabel(label(id, gain: g, best: bets, muted: muted))
             .accessibilityAddTraits(.isButton)
             .transition(.asymmetric(insertion: .offset(y: 60).combined(with: .opacity), removal: .scale(scale: 0.5).combined(with: .opacity)))
+    }
+
+    /// 往上一拖就拿起来（横着滑不算：叠起来时是在滑手牌）
+    private func drag(_ id: Int, _ c: HandCard) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { g in
+                if table.drag?.id != id {
+                    guard table.drag == nil, DragPlay.can(id, session: session, table: table),
+                          g.translation.height < -8, abs(g.translation.height) > abs(g.translation.width) * 0.8 else { return }
+                    let center = CGPoint(x: L.V.hand.x + c.left + c.w / 2, y: L.V.hand.y + c.top + c.y + c.h / 2)
+                    table.pick = nil
+                    table.closeZone()
+                    Haptics.tap()
+                    SoundFX.shared.play("tap")
+                    table.drag = HandDrag(id: id, at: g.location, grab: CGSize(width: g.startLocation.x - center.x, height: g.startLocation.y - center.y), w: c.w, h: c.h)
+                }
+                guard var d = table.drag else { return }
+                d.at = g.location
+                d.tilt = max(-14, min(14, Double(g.predictedEndLocation.x - g.location.x) * 0.03))
+                let t = DragPlay.target(id, at: g.location, L: L, me: meBoxes, opp: oppBoxes, session: session)
+                if t != nil, t?.mark != d.target?.mark { Haptics.select() }
+                d.target = t
+                table.drag = d
+            }
+            .onEnded { _ in
+                guard let d = table.drag, d.id == id else { return }
+                DragPlay.drop(d, session: session, table: table)
+            }
     }
 
     private func label(_ id: Int, gain: Int, best: Bool, muted: Bool) -> String {
