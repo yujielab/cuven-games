@@ -179,3 +179,45 @@ struct DragGhost: View {
             .allowsHitTesting(false)
     }
 }
+
+// MARK: - 长按放大（网页端 peek）
+
+/// 长按任意一张牌：放大看清楚（安全区正中，宽 72% 最多 320），四周暗下来；松手或点一下收回
+struct PeekInfo: Equatable, Identifiable {
+    let id = UUID()
+    let cardId: Int
+    var asColor: String? = nil
+}
+
+struct PeekLayer: View {
+    let table: TableState
+    var body: some View {
+        if let p = table.peek {
+            GeometryReader { outer in
+                let safe = outer.safeAreaInsets
+                GeometryReader { g in
+                    let w = min((g.size.width - safe.leading - safe.trailing) * 0.72, 320)
+                    let h = w / Theme.cardRatio
+                    ZStack(alignment: .topLeading) {
+                        Theme.ink.opacity(0.38)
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                        CardView(cardId: p.cardId, width: w, asColor: p.asColor)
+                            .shadow(color: Theme.ink.opacity(0.28), radius: 30, y: 30)
+                            .position(x: safe.leading + (g.size.width - safe.leading - safe.trailing) / 2, y: max(60, (g.size.height - h) / 2) + h / 2)
+                            .onTapGesture { close() }
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
+                }
+                .ignoresSafeArea()
+            }
+            .transition(.opacity)
+            .id(p.id)
+        }
+    }
+
+    private func close() {
+        withAnimation(.easeOut(duration: 0.2)) { table.peek = nil }
+    }
+}

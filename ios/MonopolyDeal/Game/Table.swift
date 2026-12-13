@@ -411,6 +411,12 @@ struct ZoneLayer: View {
                         .offset(x: it.x, y: it.y)
                         .zIndex(Double(k + 1))
                         .onTapGesture { tap(e) }
+                        .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 6) {
+                            // 长按一组：放大看最上面那张
+                            guard let top = e.ids.last else { return }
+                            Haptics.thump()
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { table.peek = PeekInfo(cardId: top, asColor: e.set?.color) }
+                        }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(label(e))
                         .accessibilityAddTraits(.isButton)
@@ -966,6 +972,11 @@ struct HandLayer: View {
             .offset(x: c.left, y: c.top + (sel ? c.y - 18 : c.y))
             .onTapGesture { PlayFlow.tapHand(id, session: session, table: table) }
             .simultaneousGesture(drag(id, c))
+            .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 6) {
+                guard table.drag == nil else { return }
+                Haptics.thump()
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { table.peek = PeekInfo(cardId: id) }
+            }
             .accessibilityLabel(label(id, gain: g, best: bets, muted: muted))
             .accessibilityAddTraits(.isButton)
             .transition(.asymmetric(insertion: .offset(y: 60).combined(with: .opacity), removal: .scale(scale: 0.5).combined(with: .opacity)))

@@ -55,6 +55,8 @@ final class TableState {
     var drag: HandDrag?
     /// 刚拖出去、等服务器结果的那张：先别回到手里
     var dropped: Int?
+    /// 长按放大看的那张
+    var peek: PeekInfo?
 
     /// 收起拉开的地产区（点了别处、换了回合）
     func closeZone() {
@@ -143,6 +145,7 @@ struct GameScreen: View {
             if table.drawer { DrawerLayer(session: session, table: table) }
             SlotLayer(table: table)
             StampLayer(table: table)
+            PeekLayer(table: table)
         }
     }
 }
