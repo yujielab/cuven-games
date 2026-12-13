@@ -251,6 +251,21 @@ struct GameReactions: ViewModifier {
             .onChange(of: session.notice?.id) { _, _ in
                 if session.notice?.kind == .error { SoundFX.shared.play("error"); Haptics.error() }
             }
+            .task(id: idleKey) {
+                // 发呆提醒（网页端 armIdle）：轮到自己出牌、30 秒没动（限时出牌是 12 秒），提醒一次
+                guard let v = session.view, v.phase == "play", v.activePlayer == session.me else { return }
+                try? await Task.sleep(for: .seconds(session.clock != nil ? 12 : 30))
+                guard !Task.isCancelled, session.view?.phase == "play", session.view?.activePlayer == session.me,
+                      table.sheet == nil, !session.busy, table.drag == nil else { return }
+                session.notice = GameSession.Notice(text: session.clock != nil ? "轮到你出牌，超时作废一次出牌" : "轮到你：出牌或结束回合", kind: .ok)
+                SoundFX.shared.play("turn")
+                Haptics.tap()
+            }
+    }
+
+    /// 有动静（新的更新、开关面板、拖牌、选目标）就重新计时
+    private var idleKey: String {
+        "\(session.batch?.serial ?? 0)|\(table.sheet != nil)|\(table.pick ?? -1)|\(table.target != nil)|\(table.drag != nil)"
     }
 }
 
