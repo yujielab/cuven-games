@@ -40,12 +40,13 @@ struct ItemBox {
 
     static func boxes(_ z: ZoneLayout, entries: [TableEntry], seat: Int, key: String) -> [ItemBox] {
         let R = z.rect
-        return z.items.compactMap { it in
+        return z.items.compactMap { (it: PlacedItem) -> ItemBox? in
             guard entries.indices.contains(it.index) else { return nil }
             let c = cos(it.ar), s = sin(it.ar)
             // 绕上沿正中转 ar，再平移到 (x, y)
-            let pts = [(0.0, 0.0), (it.w, 0.0), (it.w, it.h), (0.0, it.h)].map { (px, py) -> CGPoint in
-                let dx = px - it.w / 2, dy = py
+            let corners: [(Double, Double)] = [(0, 0), (it.w, 0), (it.w, it.h), (0, it.h)]
+            let pts = corners.map { (pt: (Double, Double)) -> CGPoint in
+                let dx = pt.0 - it.w / 2, dy = pt.1
                 let lx = it.x + it.w / 2 + dx * c - dy * s
                 let ly = it.y + dx * s + dy * c
                 return z.inv ? CGPoint(x: R.x + R.w - lx, y: R.y + R.h - ly) : CGPoint(x: R.x + lx, y: R.y + ly)
