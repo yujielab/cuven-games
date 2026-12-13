@@ -121,7 +121,8 @@ jobs:
     timeout-minutes: 60
     concurrency:
       group: ios-preview-${{ github.ref }}
-      cancel-in-progress: false
+      # 新提交来了就把旧的截图停掉：旧界面的截图没用了（截图要 20 多分钟，排队等旧的会拖很久）
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 

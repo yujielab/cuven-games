@@ -25,6 +25,7 @@ struct SpeechBubble: View {
         .onChange(of: session.bubble?.id) { _, _ in
             guard let b = session.bubble, b.seat == seat else { return }
             shown = b
+            SoundFX.shared.play("pop")
             Task {
                 try? await Task.sleep(for: .seconds(2.6))
                 if shown?.id == b.id { shown = nil }

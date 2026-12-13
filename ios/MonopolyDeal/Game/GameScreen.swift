@@ -41,6 +41,8 @@ final class TableState {
     var target: TargetMode?
     /// 顶部下拉面板开着没有
     var drawer = false
+    /// 砸在屏幕正中的大字（反对行动！、清算！……）
+    var stamp: StampInfo?
 
     func open(_ s: Sheet) {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = s }
@@ -74,6 +76,8 @@ struct TargetMode: Equatable {
 struct GameScreen: View {
     let session: GameSession
     @State private var table = TableState()
+    /// 上一次更新之前的局面（放音效、比较凑齐了几套用）
+    @State private var lastView: GameView?
 
     var body: some View {
         GeometryReader { outer in
@@ -95,6 +99,22 @@ struct GameScreen: View {
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
             .ignoresSafeArea()
+        }
+        .overlay {
+            // 印章（网页端 .stamp，在屏幕 40% 高处）
+            GeometryReader { g in
+                if let st = table.stamp {
+                    StampView(stamp: st)
+                        .id(st.id)
+                        .position(x: g.size.width / 2, y: (g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom) * 0.4 - g.safeAreaInsets.top)
+                        .transition(.opacity)
+                        .task(id: st.id) {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if table.stamp?.id == st.id { withAnimation(.easeOut(duration: 0.25)) { table.stamp = nil } }
+                        }
+                }
+            }
+            .allowsHitTesting(false)
         }
         .overlay { GameSheets(session: session, table: table) }
         .overlay {
@@ -138,7 +158,14 @@ struct GameScreen: View {
             // 选目标用的那张牌已经不在手里：退出选目标
             if let t = table.target, !ids.contains(t.cardId) { table.target = nil }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: session.batch?.serial)
+        .onChange(of: session.batch?.serial) { _, _ in
+            if let b = session.batch { TableFX.run(b, old: lastView, session: session, table: table) }
+            lastView = session.view
+        }
+        .onChange(of: session.notice?.id) { _, _ in
+            if session.notice?.kind == .error { SoundFX.shared.play("error"); Haptics.error() }
+        }
+        .onAppear { lastView = session.view }
     }
 }
 

@@ -202,6 +202,7 @@ struct MenuSheet: View {
     let table: TableState
     @State private var haptics = Profile.haptics
     @State private var autoSort = Profile.autoSort
+    @State private var sound = Profile.sound
     @State private var confirmResign = false
 
     var body: some View {
@@ -219,6 +220,11 @@ struct MenuSheet: View {
                 MenuRow(title: "自动理牌", detail: autoSort ? "开" : "关", on: autoSort) {
                     autoSort.toggle()
                     Profile.autoSort = autoSort
+                }
+                MenuRow(title: "声音", detail: sound ? "开" : "关", on: sound) {
+                    sound.toggle()
+                    Profile.sound = sound
+                    if sound { SoundFX.shared.play("pop") }
                 }
                 MenuRow(title: "触感", detail: haptics ? "开" : "关", on: haptics) {
                     haptics.toggle()
