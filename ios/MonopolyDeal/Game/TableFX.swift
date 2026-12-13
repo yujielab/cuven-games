@@ -49,6 +49,15 @@ enum TableFX {
                 sfx.play("set", delay: at())
             case "actionPlayed":
                 if e.player == opp, r["target"]?.int == me { sfx.play("alert", delay: at()) } else { sfx.play("card", delay: at()) }
+                // 对方打出的牌：在正中亮一下相，顶栏在这回合里一直写着他刚打了什么（网页端 revealCard / S.lastOpp）
+                if e.player == opp, let cid = e.cardId {
+                    let text = revealText(r, session: session)
+                    table.lastOpp = LastOpp(turn: v.turn.number, text: text)
+                    StageText.lastOpp = table.lastOpp
+                    withAnimation(.easeOut(duration: 0.2)) { table.reveal = RevealInfo(cardId: cid, text: text, hit: r["target"]?.int == me) }
+                    sfx.play("swoosh")
+                    sfx.play("swoosh", delay: 1.1)
+                }
             case "payment":
                 let amt = r["paid"]?.int ?? e.amount ?? 0
                 if r["from"]?.int != r["to"]?.int, amt > 0 {
@@ -95,6 +104,91 @@ enum TableFX {
             sfx.play("set", delay: 0.08, arg: Double(p.fullColors.count))
             Haptics.success()
         }
+    }
+}
+
+extension TableFX {
+    /// 网页端 revealText：一句话说清对方打了什么
+    static func revealText(_ e: JSONValue, session: GameSession) -> String {
+        let p = e["player"]?.int ?? session.opponent
+        let who = p == session.me ? "你" : session.playerName(p)
+        let action = e["action"]?.string ?? ""
+        let m = Meta.current
+        func an(_ k: String) -> String { "「\(m.actions[k]?.zh ?? k)」" }
+        let amount = e["amount"]?.int ?? 0
+        let bet = e["bet"]?.int ?? 0
+        let betText = bet > 1 ? "（赌赢 ×\(bet)）" : ""
+        switch action {
+        case "rent":
+            let d = e["doubles"]?.array?.count ?? 0
+            let boost = e["boost"]?.int ?? 0
+            return "\(who) 收租 \(amount)M\(d > 0 ? "（翻倍 ×\(1 << d)）" : "")\(boost > 1 ? "（\(m.actions["hugeWin"]?.zh ?? "Huge Win") ×\(boost)）" : "")\(betText)"
+        case "debtCollector": return "\(who) 讨债 \(amount)M\(betText)"
+        case "birthday": return "\(who) 过生日，随礼 \(amount)M\(betText)"
+        case "passGo": return "\(who) 打出\(an("passGo"))，再摸 2 张"
+        case "bankruptcy": return "\(who) 打出\(an("bankruptcy"))，要拿走全部银行 \(amount)M"
+        case "liquidation": return "\(who) 打出\(an("liquidation"))，清算整套\(m.colorName(e["color"]?.string))"
+        case "hugeWin": return "\(who) 打出\(an("hugeWin"))！"
+        default: return "\(who) 打出\(an(action))"
+        }
+    }
+}
+
+struct LastOpp: Equatable { let turn: Int; let text: String }
+
+/// 对方打出的那张牌在正中亮相（网页端 revealCard）
+struct RevealInfo: Equatable, Identifiable {
+    let id = UUID()
+    let cardId: Int
+    let text: String
+    /// 冲着我来的（要我回应）：停久一点，说明是酒红底
+    let hit: Bool
+}
+
+/// 亮相：四周暗一点，牌从对方那边翻着飞到正中、停一会儿，再缩小飞向右上（弃牌堆）淡出；牌下面一条黑底说明
+struct RevealView: View {
+    let info: RevealInfo
+    let size: CGSize
+    let done: () -> Void
+    @State private var phase = 0
+
+    var body: some View {
+        let w = min(size.width * 0.46, 200)
+        let h = w / Theme.cardRatio
+        let cy = max(h / 2 + 64, size.height * 0.42)
+        ZStack {
+            RadialGradient(colors: [Theme.ink.opacity(0.06), Theme.ink.opacity(0.3)], center: UnitPoint(x: 0.5, y: 0.44), startRadius: 0, endRadius: max(size.width, size.height) * 0.7)
+                .opacity(phase == 1 ? 1 : 0)
+            CardView(cardId: info.cardId, width: w)
+                .shadow(color: Theme.ink.opacity(0.32), radius: 30, y: 30)
+                .rotation3DEffect(.degrees(phase == 0 ? 180 : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                .scaleEffect(phase == 0 ? 0.35 : phase == 1 ? 1 : 0.3)
+                .position(x: phase == 2 ? size.width - 40 : size.width / 2, y: phase == 0 ? size.height * 0.16 : phase == 1 ? cy : size.height * 0.3)
+                .opacity(phase == 2 ? 0 : 1)
+            Text(info.text)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(info.hit ? Theme.wineHi : Theme.ink))
+                .shadow(color: Theme.ink.opacity(0.25), radius: 13, y: 10)
+                .frame(maxWidth: size.width - 40)
+                .position(x: size.width / 2, y: min(size.height - 60, cy + h / 2 + 16) + 18)
+                .opacity(phase == 1 ? 1 : 0)
+                .offset(y: phase == 0 ? 10 : phase == 2 ? -6 : 0)
+        }
+        .allowsHitTesting(false)
+        .task {
+            withAnimation(.easeOut(duration: 0.44)) { phase = 1 }
+            try? await Task.sleep(for: .milliseconds(440 + (info.hit ? 900 : 650)))
+            withAnimation(.easeInOut(duration: 0.38)) { phase = 2 }
+            try? await Task.sleep(for: .milliseconds(400))
+            done()
+        }
+        .accessibilityElement()
+        .accessibilityLabel(info.text)
     }
 }
 

@@ -134,6 +134,9 @@ public struct TableInput: Equatable, Sendable {
     /// 刚多出牌的那一组（打出 / 抢来）：看不见就转到正对中线
     public var freshMe: Int? = nil
     public var freshOpp: Int? = nil
+    /// 拉开的那一块（"me" / "opp"）和拉开了多少：这一块往中间那一排长高，每叠摊开（网页端 S.zoneOpen）
+    public var openKey: String? = nil
+    public var openX: Double = 0
     public init(W: Double, H: Double, safe: TInsets, ratio: Double, me: SideInput, opp: SideInput, handN: Int, stake: Int) {
         self.W = W; self.H = H; self.safe = safe; self.ratio = ratio; self.me = me; self.opp = opp; self.handN = handN; self.stake = stake
     }
@@ -186,6 +189,12 @@ public struct ZoneLayout: Equatable, Sendable {
     /// 本局倍率牌子（块里坐标的左上角、弯的半径）
     public var stakeAt: TPoint?
     public var stakeR: Double = 0
+    /// 一叠里每张错开多少（收起时 4，拉开时跟着摊开）
+    public var zstep: Double = TableKit.zc
+    /// 拉开了多少（0：收起）
+    public var openX: Double = 0
+    /// 最高那叠几张（拉把要不要显示、能拉多开）
+    public var maxN: Int = 1
 
     public static func == (a: ZoneLayout, b: ZoneLayout) -> Bool {
         a.rect == b.rect && a.items == b.items && a.zcount == b.zcount && a.arcPath == b.arcPath && a.tw == b.tw
@@ -242,6 +251,8 @@ final class TableEngine {
     var arcScroll: [String: Double] = [:]
     var oppFitN = 0, midFloorN = 0
     var oppLiftDone = false
+    /// 收起的排版算好以后，再按拉开的那一块排最后一遍
+    var openPass = false
 
     init(_ inp: TableInput) {
         self.inp = inp
@@ -263,6 +274,11 @@ final class TableEngine {
         for _ in 0..<12 {
             if out.mid.grew || oppLift(out) || oppFit(out) { out = onePass(); continue }
             break
+        }
+        if inp.openKey != nil, inp.openX > 0.5 {
+            openPass = true
+            midFloorN = 3
+            out = onePass()
         }
         return out
     }
@@ -293,12 +309,17 @@ final class TableEngine {
         let zOpp = max(css.minOpp, zh), zMe = max(css.minMe, zh)
         let x = css.gpl, w = VW - css.gpl - css.gpr
         var y = top.y + top.h + css.gap - oup
-        let opp = TRect(x: x, y: y, w: w, h: zOpp)
+        var opp = TRect(x: x, y: y, w: w, h: zOpp)
         y += zOpp + css.gap
         let mid = TRect(x: x, y: y, w: w, h: midH)
         y += midH + css.gap
-        let me = TRect(x: x, y: y, w: w, h: zMe)
+        var me = TRect(x: x, y: y, w: w, h: zMe)
         y += zMe + css.gap - 14
+        if openPass {
+            // 拉开：对方那块往下长（margin-bottom: -x），自己这块往上长（margin-top: -x），后面的不动
+            if inp.openKey == "opp" { opp.h += inp.openX }
+            if inp.openKey == "me" { me.y -= inp.openX; me.h += inp.openX }
+        }
         let hand = TRect(x: 0, y: y, w: VW, h: handH)
         let dock = TRect(x: 0, y: max(y + handH + css.gap, VH - dockH), w: VW, h: dockH)
         var bar = TRect(x: css.gpl, y: top.y + 3, w: VW - css.gpl - css.gpr, h: 44)
@@ -324,11 +345,15 @@ final class TableEngine {
         let zh = max(free / 2, 0)
         let zOpp = max(css.minOpp, zh), zMe = max(css.minMe, zh)
         var y = top.y + top.h + css.gap - oup
-        let opp = TRect(x: lx, y: y, w: paneW, h: zOpp)
+        var opp = TRect(x: lx, y: y, w: paneW, h: zOpp)
         y += zOpp + css.gap
         let mid = TRect(x: lx, y: y, w: paneW, h: midH)
         y += midH + css.gap
-        let me = TRect(x: lx, y: y, w: paneW, h: zMe)
+        var me = TRect(x: lx, y: y, w: paneW, h: zMe)
+        if openPass {
+            if inp.openKey == "opp" { opp.h += inp.openX }
+            if inp.openKey == "me" { me.y -= inp.openX; me.h += inp.openX }
+        }
         let dockH = css.btn + safe.b + 6
         let rw = paneW + (safe.r - css.gpr)
         let dock = TRect(x: rx, y: VH - dockH, w: rw, h: dockH)
@@ -381,13 +406,13 @@ final class TableEngine {
 
     struct Size { var w: Double, h: Double, stW: Double, stH: Double }
 
-    func itemSize(_ it: ItemInput, tw: Double) -> Size {
+    func itemSize(_ it: ItemInput, tw: Double, zstep: Double = TableKit.zc) -> Size {
         let th = tw / inp.ratio
         if it.kind == .bank {
             let pileW = tw + Double(it.n - 1) * 4
             return Size(w: max(44, pileW, it.capW).rounded(), h: (18 + 4 + th).rounded(), stW: pileW.rounded(), stH: th.rounded())
         }
-        let stH = th + Double(it.n - 1) * TableKit.zc
+        let stH = th + Double(it.n - 1) * zstep
         return Size(w: tw.rounded(), h: (18 + 4 + stH).rounded(), stW: tw.rounded(), stH: stH.rounded())
     }
 
@@ -401,6 +426,9 @@ final class TableEngine {
         var Ra: Double, Rb: Double, al: Double, ar: Double
         var hardL: Bool, hardR: Bool
         var half: [Double], outer: [Double]
+        /// 每项挨着外弧那头的半径（拉开时每叠往外摊开，各不一样）
+        var ra: [Double]
+        var zs: Double
         func rel(_ gapA: Double) -> [Double] {
             var r = [0.0]
             for k in 1..<max(half.count, 1) { r.append(r[k - 1] + half[k - 1] + gapA + half[k]) }
@@ -415,12 +443,15 @@ final class TableEngine {
         let side = inv ? inp.opp : inp.me
         let W = R.w.rounded(), Hh = R.h.rounded()
         let ratio = inp.ratio
+        let zx = openPass && inp.openKey == key ? inp.openX : 0
         let s = inp.safe
         let gr = V.pane
         let l0 = max(0, R.x - max(gr.x, s.l)), r0 = max(0, min(gr.maxX, inp.W - s.r) - R.maxX)
         var bl = Bleed(l: l0, r: r0, vl: max(0, R.x - gr.x), vr: max(0, gr.maxX - R.maxX), hl: s.l > 0.5 || gr.x > 2, hr: s.r > 0.5 || gr.maxX < inp.W - 2)
         if inv { bl = Bleed(l: bl.r, r: bl.l, vl: bl.vr, vr: bl.vl, hl: bl.hr, hr: bl.hl) }
-        var g = arcGeom(W, Hh, ext: max(bl.vl, bl.vr) + 16, drop: inv ? 40 : .infinity)
+        // 拉开：圆环按收起时的高度算，圆心和内弧不动、外弧往外推出去 zx
+        var g = arcGeom(W, zx > 0 ? (R.h - zx).rounded() : Hh, ext: max(bl.vl, bl.vr) + 16, drop: inv ? 40 : .infinity)
+        if zx > 0 { g.H = Hh; g.cy += zx; g.R1 += zx; g.Hb += zx }
         var U: ZonePocket? = nil
         if inv {
             let zt = R.y
@@ -429,7 +460,16 @@ final class TableEngine {
             let u = ZonePocket(yb: yb, yt: Hh - (br.y - zt), ybar: Hh - (br.y + br.h - zt), hw: max(64, br.w / 2 - 4), top0: Hh + zt - 4)
             if u.yt - u.yb > 8 { g.Hb = max(40, min(g.Hb, yb - 2)); U = u }
         }
-        let petal: ZonePetal? = (inv && U != nil) ? mkPetal(U!, W: W, bl: bl, rt: ratio) : nil
+        var petal: ZonePetal? = nil
+        if inv, let u = U {
+            if zx > 0 {
+                // 拉开：扇形按收起时的兜算（同一个），只有外弧往外推出去
+                let p0 = mkPetal(ZonePocket(yb: u.yb - zx, yt: u.yt - zx, ybar: u.ybar - zx, hw: u.hw, top0: u.top0 - zx), W: W, bl: bl, rt: ratio)
+                petal = ZonePetal(cy: p0.cy + zx, rU: p0.rU, Ra: p0.Ra, Rout: p0.Rout + zx, Rin: p0.Rin, pitch: p0.pitch, th: p0.th, len: p0.len + zx)
+            } else {
+                petal = mkPetal(u, W: W, bl: bl, rt: ratio)
+            }
+        }
         var items = Array(side.items.enumerated())
         if inv { items.reverse() }
         let n = items.count
@@ -439,36 +479,44 @@ final class TableEngine {
         func measure(_ th: Double, gap: Double, gapMax: Double) -> Measure? {
             guard n > 0 else { return nil }
             let tw = th * ratio
-            let sizes = items.map { itemSize($0.element, tw: tw) }
+            // 拉开时每张错开得多：最高那叠摊开正好碰到推出去的外弧
+            let zs = zx > 0 ? max(TableKit.zc, min(th * 0.22, TableKit.zc + (zx - 4) / max(1, Double(maxN - 1)))) : TableKit.zc
+            let sizes = items.map { itemSize($0.element, tw: tw, zstep: zs) }
             let ws = sizes.map(\.w), hs = sizes.map(\.h)
+            let hc = zx > 0 ? items.map { itemSize($0.element, tw: tw).h } : hs   // 收起时每项多高
             var Ra: Double, Rb: Double, al: Double, ar: Double
             if let petal {
                 Rb = petal.Rin; Ra = petal.Ra
                 ar = 2 * petal.pitch + (th * ratio) / 2 / Ra + 1e-3; al = -ar
             } else {
-                Ra = g.R1 - TableKit.arcTop
-                Rb = max(Ra * 0.4, Ra - hs.max()!)
+                Ra = g.R1 - zx - TableKit.arcTop
+                Rb = max(Ra * 0.4, Ra - hc.max()!)
                 al = asin(clamp(xl / Ra, -1, 1)) + 4 / Ra
                 ar = asin(clamp(xr / Ra, -1, 1)) - 4 / Ra
             }
-            return Measure(th: th, gap: gap, gapMax: gapMax, wcap: TableKit.fitWcap, ws: ws, hs: hs, he: hs, sizes: sizes,
+            return Measure(th: th, gap: gap, gapMax: gapMax, wcap: TableKit.fitWcap, ws: ws, hs: hs, he: hc, sizes: sizes,
                            Ra: Ra, Rb: Rb, al: al, ar: ar, hardL: bl.hl, hardR: bl.hr,
-                           half: ws.map { $0 / 2 / Rb }, outer: ws.map { $0 / 2 / Ra })
+                           half: ws.map { $0 / 2 / Rb }, outer: ws.map { $0 / 2 / Ra },
+                           ra: zip(hs, hc).map { Ra + $0 - $1 }, zs: zs)
         }
 
         func fit() -> Measure? {
             let per = 5.0
             let lim = petal?.len ?? (g.Hb - 2 * TableKit.arcTop)
+            let keep = zx > 0 && zoneTh[key] != nil   // 拉开：牌和收起时一样大，只把每叠摊开
             var th = zoneTh[key] ?? (TableKit.fitWcap / ratio)
             guard var m = measure(th, gap: TableKit.fitGap, gapMax: TableKit.fitGapMax) else { return nil }
             if let petal {
-                let capH = m.he.max()! - th - (TableKit.zmax - 1) * TableKit.zc
-                th = max(42, min(petal.th, petal.len - capH - (TableKit.zmax - 1) * TableKit.zc))
+                if !keep {
+                    let capH = m.he.max()! - th - (TableKit.zmax - 1) * TableKit.zc
+                    th = max(42, min(petal.th, petal.len - capH - (TableKit.zmax - 1) * TableKit.zc))
+                }
                 let gp = petal.pitch * petal.Rin - th * ratio
                 m = measure(th, gap: gp, gapMax: gp)!
-                zoneTh[key] = th
+                if zx == 0 { zoneTh[key] = th }
                 return m
             }
+            if keep { return m }
             let bankIdx = items.firstIndex { $0.element.kind == .bank }
             func extra() -> Double { bankIdx.map { max(0, m.ws[$0] - th * ratio) } ?? 0 }
             for _ in 0..<16 {
@@ -492,6 +540,9 @@ final class TableEngine {
         if let m { g.R2 = max(g.R2, m.Ra - m.he.max()! - TableKit.arcTop) }
         var z = ZoneLayout(inv: inv, rect: R, W: W, H: Hh, g: g, petal: petal, pocket: U,
                            grip: TRect(x: g.cx - 20, y: -5 - 6, w: 40, h: 5), gripIdle: maxN < 2, ext: max(bl.vl, bl.vr) + 48)
+        z.openX = zx
+        z.maxN = maxN
+        if let m { z.zstep = m.zs }
         z.arcPath = drawArc(g, ext: z.ext, U: U, petal: petal)
         z.cy = petal?.cy ?? g.cy
 
@@ -588,7 +639,7 @@ final class TableEngine {
             var pt = min(k > 0 ? rel[k] - rel[k - 1] : .infinity, k < n - 1 ? rel[k + 1] - rel[k] : .infinity)
             if !pt.isFinite { pt = (sz.stW + 12) / rIn }
             let w = sz.w
-            let Rk = Ra
+            let Rk = m.ra[k]
             let rI = max(rIn, Rk - sz.h)
             let a = max(0.02, pt / 2 - 3 / rI)
             let stTop = 22.0, stLeft = (w - sz.stW) / 2

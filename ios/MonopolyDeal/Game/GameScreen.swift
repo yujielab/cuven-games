@@ -43,8 +43,21 @@ final class TableState {
     var drawer = false
     /// 砸在屏幕正中的大字（反对行动！、清算！……）
     var stamp: StampInfo?
+    /// 对方刚打出的牌（在正中亮相）
+    var reveal: RevealInfo?
+    /// 对方这回合刚打了什么（顶栏一直写着，换回合就不算了）
+    var lastOpp: LastOpp?
+    /// 拉开的地产区（网页端 S.zoneOpen）：哪一块、拉开了多少
+    var zoneOpen: ZoneOpen?
+
+    /// 收起拉开的地产区（点了别处、换了回合）
+    func closeZone() {
+        guard zoneOpen != nil else { return }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { zoneOpen = nil }
+    }
 
     func open(_ s: Sheet) {
+        closeZone()
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = s }
         Haptics.tap()
     }
@@ -52,6 +65,11 @@ final class TableState {
     func close() {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = nil }
     }
+}
+
+struct ZoneOpen: Equatable {
+    var key: String
+    var x: Double
 }
 
 /// 在桌上选目标：能选的那组 / 那张亮起来，别的变淡；主按钮换成「取消选择」，顶栏写着要选什么
@@ -80,6 +98,14 @@ struct GameScreen: View {
     @State private var lastView: GameView?
 
     var body: some View {
+        canvas
+            .overlay { overlays }
+            .modifier(GameReactions(session: session, table: table, lastView: $lastView))
+            .modifier(ZoneReactions(session: session, table: table))
+    }
+
+    /// 牌桌（整个屏幕，含安全区）
+    private var canvas: some View {
         GeometryReader { outer in
             let safe = outer.safeAreaInsets
             GeometryReader { g in
@@ -100,76 +126,128 @@ struct GameScreen: View {
             }
             .ignoresSafeArea()
         }
-        .overlay {
-            // 印章（网页端 .stamp，在屏幕 40% 高处）
-            GeometryReader { g in
-                if let st = table.stamp {
-                    StampView(stamp: st)
-                        .id(st.id)
-                        .position(x: g.size.width / 2, y: (g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom) * 0.4 - g.safeAreaInsets.top)
-                        .transition(.opacity)
-                        .task(id: st.id) {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            if table.stamp?.id == st.id { withAnimation(.easeOut(duration: 0.25)) { table.stamp = nil } }
-                        }
-                }
-            }
-            .allowsHitTesting(false)
+    }
+
+    /// 盖在牌桌上的：亮相、印章、底部面板、顶部下拉面板（由下到上）
+    @ViewBuilder
+    private var overlays: some View {
+        ZStack {
+            RevealLayer(table: table)
+            StampLayer(table: table)
+            GameSheets(session: session, table: table)
+            if table.drawer { DrawerLayer(session: session, table: table) }
         }
-        .overlay { GameSheets(session: session, table: table) }
-        .overlay {
-            // 顶部下拉面板（网页端 z-index 44，压在面板上面）
-            if table.drawer {
-                GeometryReader { outer in
-                    let safe = outer.safeAreaInsets
-                    GeometryReader { g in
-                        DrawerPanel(session: session, table: table, size: g.size, safe: safe)
-                    }
-                    .ignoresSafeArea()
-                }
-                .transition(.opacity)
-            }
-        }
-        .onChange(of: session.options?.respond?.pendingId) { _, new in
-            if new != nil { table.answerHidden = false; table.sheet = nil }
-        }
-        .onChange(of: session.options?.discard?.count) { _, new in
-            if new != nil { table.answerHidden = false }
-        }
-        .onChange(of: session.view?.isOver ?? false) { _, over in
-            if over { table.open(.result) }
-        }
-        .onAppear {
-            // 进来时已经结束了（重连、演示）：直接看结果
-            if session.view?.isOver == true { table.sheet = .result }
-        }
-        .onChange(of: session.view?.players[safe: session.me]?.hand ?? []) { _, ids in
-            // 点开的那张已经不在手里（打出去了、被弃了）：收起面板
-            if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
-        }
-        .onChange(of: session.view?.turn.number) { _, _ in
-            // 换了回合：没选完的目标、倍率弧都收起
-            table.target = nil
-            table.pick = nil
-        }
-        .onChange(of: ZoneIds(session.view?.players[safe: session.me])) { old, new in freshen("me", old, new) }
-        .onChange(of: ZoneIds(session.view?.players[safe: session.opponent])) { old, new in freshen("opp", old, new) }
-        .onChange(of: session.view?.players[safe: session.me]?.hand ?? []) { _, ids in
-            // 选目标用的那张牌已经不在手里：退出选目标
-            if let t = table.target, !ids.contains(t.cardId) { table.target = nil }
-        }
-        .onChange(of: session.batch?.serial) { _, _ in
-            if let b = session.batch { TableFX.run(b, old: lastView, session: session, table: table) }
-            lastView = session.view
-        }
-        .onChange(of: session.notice?.id) { _, _ in
-            if session.notice?.kind == .error { SoundFX.shared.play("error"); Haptics.error() }
-        }
-        .onAppear { lastView = session.view }
     }
 }
 
-extension GameScreen {
+/// 对方出牌亮相
+struct RevealLayer: View {
+    let table: TableState
+    var body: some View {
+        if let r = table.reveal {
+            GeometryReader { g in
+                RevealView(info: r, size: g.size) {
+                    if table.reveal?.id == r.id { table.reveal = nil }
+                }
+                .id(r.id)
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+/// 印章（网页端 .stamp，在屏幕 40% 高处）
+struct StampLayer: View {
+    let table: TableState
+    var body: some View {
+        GeometryReader { g in
+            if let st = table.stamp {
+                let y = (g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom) * 0.4 - g.safeAreaInsets.top
+                StampView(stamp: st)
+                    .id(st.id)
+                    .position(x: g.size.width / 2, y: y)
+                    .transition(.opacity)
+                    .task(id: st.id) {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if table.stamp?.id == st.id { withAnimation(.easeOut(duration: 0.25)) { table.stamp = nil } }
+                    }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 顶部下拉面板（网页端 z-index 44，压在底部面板上面）
+struct DrawerLayer: View {
+    let session: GameSession
+    let table: TableState
+    var body: some View {
+        GeometryReader { outer in
+            let safe = outer.safeAreaInsets
+            GeometryReader { g in
+                DrawerPanel(session: session, table: table, size: g.size, safe: safe)
+            }
+            .ignoresSafeArea()
+        }
+        .transition(.opacity)
+    }
+}
+
+/// 局面变了以后界面跟着做的事：回应 / 弃牌面板弹出来、结束页、放音效、收起面板
+struct GameReactions: ViewModifier {
+    let session: GameSession
+    let table: TableState
+    @Binding var lastView: GameView?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: session.options?.respond?.pendingId) { _, new in
+                if new != nil { table.answerHidden = false; table.sheet = nil }
+            }
+            .onChange(of: session.options?.discard?.count) { _, new in
+                if new != nil { table.answerHidden = false }
+            }
+            .onChange(of: session.view?.isOver ?? false) { _, over in
+                if over { table.open(.result) }
+            }
+            .onAppear {
+                // 进来时已经结束了（重连、演示）：直接看结果
+                if session.view?.isOver == true { table.sheet = .result }
+                lastView = session.view
+            }
+            .onChange(of: session.batch?.serial) { _, _ in
+                if let b = session.batch { TableFX.run(b, old: lastView, session: session, table: table) }
+                lastView = session.view
+            }
+            .onChange(of: session.notice?.id) { _, _ in
+                if session.notice?.kind == .error { SoundFX.shared.play("error"); Haptics.error() }
+            }
+    }
+}
+
+/// 手牌、回合、各块地产变了：收起相关的面板 / 选目标 / 拉开的地产区，新打出的那组转到眼前
+struct ZoneReactions: ViewModifier {
+    let session: GameSession
+    let table: TableState
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: session.view?.players[safe: session.me]?.hand ?? []) { _, ids in
+                // 点开的那张已经不在手里（打出去了、被弃了）：收起面板；选目标用的那张不在了：退出选目标
+                if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
+                if let t = table.target, !ids.contains(t.cardId) { table.target = nil }
+            }
+            .onChange(of: session.view?.turn.number) { _, _ in
+                // 换了回合：没选完的目标、倍率弧、拉开的地产区都收起
+                table.target = nil
+                table.pick = nil
+                table.closeZone()
+            }
+            .onChange(of: session.view?.phase) { _, _ in table.closeZone() }
+            .onChange(of: ZoneIds(session.view?.players[safe: session.me])) { old, new in freshen("me", old, new) }
+            .onChange(of: ZoneIds(session.view?.players[safe: session.opponent])) { old, new in freshen("opp", old, new) }
+    }
+
     /// 一块里刚多出牌的一两组（打出 / 抢来）：记下来，看不见就转过去（网页端 layoutArcs 里的 fresh）。整桌都是新的（开局）就不管
     private func freshen(_ key: String, _ old: ZoneIds, _ new: ZoneIds) {
         let seen = Set(old.groups.flatMap { $0 })
@@ -203,6 +281,7 @@ struct TopBar: View {
 
     var body: some View {
         let n = session.notice
+        let _ = table.lastOpp   // 对方刚打了什么：变了就重画
         let hint = table.target?.prompt ?? (PlayFlow.pickOn(session, table) ? table.pick.flatMap { PlayFlow.pickHint($0, session: session) } : nil)
         let tone: StageText.Tone = n.map { $0.kind == .error ? .err : .note } ?? (hint != nil ? .base : StageText.tone(session))
         let text = n?.text ?? hint ?? StageText.line(session)
@@ -271,6 +350,9 @@ enum StageText {
         s.net == .open || s.demo ? .base : .warn
     }
 
+    /// 对方这回合刚打了什么（TableFX 记下，顶栏在对方回合里写着它）
+    static var lastOpp: LastOpp?
+
     static func line(_ s: GameSession) -> String {
         if !s.demo {
             switch s.net {
@@ -307,6 +389,7 @@ enum StageText {
             return bonus ? "背水一战 · 能出 \(v.turn.max) 张" : "你的回合 · 还能出 \(v.turn.playsLeft) 张"
         }
         if let p = s.info?.player(s.opponent), !p.online { return "对方离线，等对方回来" }
+        if let lo = lastOpp, lo.turn == v.turn.number { return lo.text }
         return "\(opp) 的回合"
     }
 }

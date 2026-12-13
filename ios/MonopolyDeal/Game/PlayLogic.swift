@@ -112,6 +112,7 @@ enum MainButton {
 @MainActor
 enum PlayFlow {
     static func send(_ a: GameAction, session: GameSession, table: TableState) {
+        table.closeZone()
         // 网页端：出牌「唰」一声，存钱是金币，赌一把是筹码
         switch a.type {
         case "PLAY_BANK": SoundFX.shared.play("coin")
@@ -160,6 +161,7 @@ enum PlayFlow {
     static func tapHand(_ id: Int, session: GameSession, table: TableState) {
         Haptics.select()
         SoundFX.shared.play("tap")
+        table.closeZone()
         if let t = table.target {
             // 选目标时点手牌：点同一张就取消，点别的就换成那张
             withAnimation(.easeOut(duration: 0.24)) { table.target = nil }

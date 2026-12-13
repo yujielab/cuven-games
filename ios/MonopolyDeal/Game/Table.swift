@@ -134,45 +134,68 @@ struct WebTable: View {
         inp.scrollOpp = table.scroll["opp"]
         inp.freshMe = table.fresh["me"]
         inp.freshOpp = table.fresh["opp"]
+        if let zo = table.zoneOpen { inp.openKey = zo.key; inp.openX = zo.x }
         if let t = table.target {
             let list = t.owner == session.me ? meE : opE
             let f = list.firstIndex { TargetLook.of($0, t, seat: t.owner).pick || !TargetLook.of($0, t, seat: t.owner).cards.isEmpty }
             if t.owner == session.me { inp.focusMe = f } else { inp.focusOpp = f }
         }
         let L = TableLayout.compute(inp)
+        // 拉开的地产区最多能拉多高（网页端 zoneMax）：最高那叠每张错开到牌高的 22%，不超过中间一排能让出的高度
+        let room = L.V.mid.h + 6
+        func zoneMax(_ z: ZoneLayout) -> Double {
+            z.maxN > 1 ? max(0, min(room, (z.th * 0.22 - TableKit.zc) * Double(z.maxN - 1) + 8)) : 0
+        }
+        var zf = 0.0
+        if let zo = table.zoneOpen {
+            let M = zoneMax(zo.key == "me" ? L.me : L.opp)
+            zf = min(1, max(0, zo.x) / max(12, M * 0.6))
+        }
         return ZStack(alignment: .topLeading) {
             // 对方那块：整块转 180°（自成一层：张数、拉把都在这块里面）
-            ZoneLayer(session: session, table: table, z: L.opp, entries: opE, mine: false, count: opCount)
+            ZoneLayer(session: session, table: table, z: L.opp, entries: opE, mine: false, count: opCount, maxPull: zoneMax(L.opp))
                 .frame(width: L.V.opp.w, height: L.V.opp.h, alignment: .topLeading)
                 .rotationEffect(.degrees(180))
                 .offset(x: L.V.opp.x, y: L.V.opp.y)
+                .zIndex(table.zoneOpen?.key == "opp" ? 3 : 0)
             // 自己那块（张数在最上面一层，单独放）
-            ZoneLayer(session: session, table: table, z: L.me, entries: meE, mine: true, count: myCount, withCount: false)
+            ZoneLayer(session: session, table: table, z: L.me, entries: meE, mine: true, count: myCount, withCount: false, maxPull: zoneMax(L.me))
                 .frame(width: L.V.me.w, height: L.V.me.h, alignment: .topLeading)
                 .offset(x: L.V.me.x, y: L.V.me.y)
+                .zIndex(table.zoneOpen?.key == "me" ? 3 : 0)
             HandLayer(session: session, table: table, L: L, hand: hand)
                 .frame(width: L.V.hand.w, height: L.V.hand.h, alignment: .topLeading)
                 .offset(x: L.V.hand.x, y: L.V.hand.y)
+                .zIndex(1)
+            // 拉开地产区时中间一排模糊淡出（网页端 --zf）
             MidLayer(session: session, table: table, L: L)
                 .frame(width: L.V.mid.w, height: L.V.mid.h, alignment: .topLeading)
+                .opacity(1 - zf)
+                .blur(radius: 8 * zf)
+                .allowsHitTesting(zf < 0.01)
                 .offset(x: L.V.mid.x, y: L.V.mid.y)
-            if stake > 1 {
+                .zIndex(2)
+            if stake > 1, zf < 0.01 {
                 StakeBadge(stake: stake)
                     .position(x: L.V.mid.x + L.mid.stageLeft + L.mid.D / 2, y: L.V.mid.y + L.mid.stageTop - 6 - 11)
                     .allowsHitTesting(false)
+                    .zIndex(2)
             }
             DockLayer(session: session, table: table, L: L)
                 .frame(width: L.V.dock.w, height: L.V.dock.h, alignment: .topLeading)
                 .offset(x: L.V.dock.x, y: L.V.dock.y)
+                .zIndex(5)
             TopBar(session: session, table: table)
                 .frame(width: L.V.bar.w, height: L.V.bar.h)
                 .offset(x: L.V.bar.x, y: L.V.bar.y)
+                .zIndex(6)
             if let zc = L.me.zcount {
                 CountChip(count: myCount, over: myCount > (v?.rules?.handLimit ?? 7))
                     .frame(width: zc.w, height: zc.h, alignment: .topLeading)
                     .rotationEffect(.radians(zc.rot))
                     .offset(x: L.V.me.x + zc.left, y: L.V.me.y + zc.top)
                     .allowsHitTesting(false)
+                    .zIndex(30)
             }
             // 倍率弧（网页端 .dock.picking 的 .pk，z-index 32）：盖在最上面，底边和主按钮底边齐
             if PlayFlow.pickOn(session, table), let id = table.pick {
@@ -182,15 +205,18 @@ struct WebTable: View {
                     .frame(width: w, height: h, alignment: .topLeading)
                     .offset(x: L.V.dock.x + 10, y: L.V.dock.y + L.V.btn - h)
                     .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
+                    .zIndex(32)
             }
             // 说话气泡：挂在各自的手牌张数旁边（网页端 nameEl）
             if let zc = L.opp.zcount {
                 SpeechBubble(session: session, seat: session.opponent)
                     .position(x: L.V.opp.maxX - zc.left - zc.w / 2, y: L.V.opp.maxY - zc.top - zc.h / 2 + 34)
+                    .zIndex(40)
             }
             if let zc = L.me.zcount {
                 SpeechBubble(session: session, seat: session.me)
                     .position(x: min(L.V.me.x + zc.left + zc.w / 2, size.width - 90), y: L.V.me.y + zc.top - 26)
+                    .zIndex(40)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -282,9 +308,13 @@ struct ZoneLayer: View {
     let mine: Bool
     let count: Int
     var withCount = true
+    /// 最多能拉开多高（0：没有叠起来的，拉把藏起来）
+    var maxPull: Double = 0
 
     /// 横着拖时按下那一刻的角度
     @State private var dragFrom: Double?
+    /// 拖拉把时按下那一刻拉开了多少
+    @State private var pullFrom: Double?
 
     private var key: String { mine ? "me" : "opp" }
 
@@ -308,14 +338,56 @@ struct ZoneLayer: View {
         }
     }
 
+    /// 拉把（网页端 .zgrip）：往外拖（我的往上、对方的往下）这一块跟着长高、每叠摊开，往回推收矮；点一下在收起 / 最高之间切换
     private var grip: some View {
-        Capsule()
-            .fill(Theme.ink.opacity(0.3))
+        let open = table.zoneOpen?.key == key && (table.zoneOpen?.x ?? 0) > 0.5
+        return Capsule()
+            .fill(Theme.ink.opacity(open || pullFrom != nil ? 0.45 : 0.3))
             .frame(width: z.grip.w, height: z.grip.h)
-            .offset(x: z.grip.x, y: z.grip.y)
-            .opacity(z.gripIdle ? 0 : 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .frame(width: z.grip.w + 32, height: z.grip.h + 28)
+            .contentShape(Rectangle())
+            .offset(x: z.grip.x - 16, y: z.grip.y - 14)
+            .opacity(z.gripIdle || maxPull <= 0 ? 0 : 1)
+            .allowsHitTesting(!z.gripIdle && maxPull > 0)
+            .gesture(pull)
+            .onTapGesture { togglePull() }
+            .accessibilityLabel("\(open ? "收起" : "展开")\(mine ? "我的" : "对方的")地产区")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private var pull: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .onChanged { g in
+                let dir: Double = mine ? -1 : 1
+                if pullFrom == nil {
+                    pullFrom = table.zoneOpen?.key == key ? table.zoneOpen!.x : 0
+                    Haptics.tap()
+                    SoundFX.shared.play("tap")
+                }
+                var x = pullFrom! + Double(g.translation.height) * dir
+                if x > maxPull { x = maxPull + Self.rubber(x - maxPull) }
+                table.zoneOpen = ZoneOpen(key: key, x: max(0, x))
+            }
+            .onEnded { g in
+                let dir: Double = mine ? -1 : 1
+                let now = table.zoneOpen?.key == key ? table.zoneOpen!.x : 0
+                let v = Double(g.predictedEndTranslation.height - g.translation.height) * dir
+                var target = max(0, min(maxPull, now + v * 0.5))
+                if target < 10 { target = 0 }
+                pullFrom = nil
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                    table.zoneOpen = target > 0 ? ZoneOpen(key: key, x: target) : nil
+                }
+            }
+    }
+
+    private func togglePull() {
+        Haptics.tap()
+        SoundFX.shared.play("tap")
+        let open = table.zoneOpen?.key == key && (table.zoneOpen?.x ?? 0) > 0.5
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            table.zoneOpen = open ? nil : ZoneOpen(key: key, x: maxPull)
+        }
     }
 
     private var items: some View {
@@ -324,7 +396,7 @@ struct ZoneLayer: View {
                 if entries.indices.contains(it.index) {
                     let e = entries[it.index]
                     let look = table.target.map { TargetLook.of(e, $0, seat: mine ? session.me : session.opponent) } ?? TargetLook()
-                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, look: look)
+                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, look: look, zstep: z.zstep)
                         .frame(width: it.w, height: it.h, alignment: .topLeading)
                         .rotationEffect(.radians(it.ar), anchor: .top)
                         .offset(x: it.x, y: it.y)
@@ -425,6 +497,8 @@ struct ZoneItemView: View {
     let inv: Bool
     let mine: Bool
     var look = TargetLook()
+    /// 一叠里每张错开多少（拉开地产区时变大）
+    var zstep: Double = TableKit.zc
 
     var body: some View {
         let th = tw / Double(Theme.cardRatio)
@@ -469,8 +543,8 @@ struct ZoneItemView: View {
                     CardView(cardId: id, width: w, asColor: entry.set?.color, shadow: false)
                         .shadow(color: Theme.ink.opacity(0.1 + 0.03 * Double(i)), radius: (3 + 2.5 * Double(i)) / 2, y: 1 + 1.5 * Double(i))
                         .shadow(color: pk ? Theme.wine.opacity(0.5) : .clear, radius: 11, y: 8)
-                        .scaleEffect(CGFloat(s), anchor: UnitPoint(x: CGFloat(item.stW / 2 / tw), y: CGFloat(-Double(i) * TableKit.zc / th)))
-                        .offset(y: CGFloat(Double(i) * TableKit.zc))
+                        .scaleEffect(CGFloat(s), anchor: UnitPoint(x: CGFloat(item.stW / 2 / tw), y: CGFloat(-Double(i) * zstep / th)))
+                        .offset(y: CGFloat(Double(i) * zstep))
                         .zIndex(pk ? 100 : Double(i))
                 }
             }
