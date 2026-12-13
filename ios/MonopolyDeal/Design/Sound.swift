@@ -10,6 +10,8 @@ final class SoundFX {
 
     private let engine = AVAudioEngine()
     private let reverb = AVAudioUnitReverb()
+    /// 混响前面的总线：八路送混响的声音先在这里汇合（混响只有一个输入）
+    private let wetBus = AVAudioMixerNode()
     private var dry: [AVAudioPlayerNode] = []
     private var wet: [AVAudioPlayerNode] = []
     private var slot = 0
@@ -32,18 +34,23 @@ final class SoundFX {
         reverb.loadFactoryPreset(.mediumHall)
         reverb.wetDryMix = 100
         engine.attach(reverb)
-        engine.connect(reverb, to: engine.mainMixerNode, format: nil)
+        engine.attach(wetBus)
+        let stereo = engine.mainMixerNode.outputFormat(forBus: 0)
+        let busFormat = AVAudioFormat(standardFormatWithSampleRate: stereo.sampleRate > 0 ? stereo.sampleRate : Synth.rate, channels: 2)
+        engine.connect(wetBus, to: reverb, format: busFormat)
+        engine.connect(reverb, to: engine.mainMixerNode, format: busFormat)
+        wetBus.outputVolume = 0.6
         for _ in 0..<8 {
             let d = AVAudioPlayerNode(), w = AVAudioPlayerNode()
             engine.attach(d)
             engine.attach(w)
             engine.connect(d, to: engine.mainMixerNode, format: format)
-            engine.connect(w, to: reverb, format: format)
-            w.volume = 0.6
+            engine.connect(w, to: wetBus, format: format)
             dry.append(d)
             wet.append(w)
         }
         ready = true
+        engine.prepare()
         do { try engine.start() } catch { return false }
         dry.forEach { $0.play() }
         wet.forEach { $0.play() }

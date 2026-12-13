@@ -230,6 +230,27 @@ jobs:
               found = []
               walk(json.load(open(manifest)), found)
               for human, f in sorted(found):
+                  if f.endswith('.ips'):
+                      # 崩溃报告：原样提交，再把出错线程的调用栈打在日志里
+                      src = os.path.join(d, f)
+                      dst = os.path.join(out, 'pub', f'crash-{dev.lower()}-{f[:8]}.ips')
+                      subprocess.run(['cp', src, dst], check=False)
+                      try:
+                          txt = open(src, encoding='utf-8', errors='replace').read()
+                          head, _, body = txt.partition('\n')
+                          j = json.loads(body)
+                          ex = j.get('exception', {})
+                          print('CRASH', dev, ex.get('type'), ex.get('signal'), j.get('termination', {}).get('indicator'))
+                          for a in (j.get('asi') or {}).values():
+                              print('  asi', str(a)[:400])
+                          imgs = j.get('usedImages', [])
+                          th = j.get('threads', [])[j.get('faultingThread', 0)]
+                          for fr in th.get('frames', [])[:40]:
+                              im = imgs[fr.get('imageIndex', 0)] if fr.get('imageIndex', 0) < len(imgs) else {}
+                              print('   ', (im.get('name') or '?')[:28].ljust(28), fr.get('symbol', ''), fr.get('sourceFile', ''), fr.get('sourceLine', ''))
+                      except Exception as e:
+                          print('CRASH 读不出来', f, e)
+                      continue
                   if not human.startswith('md-'):
                       continue
                   name = dev.lower() + '-' + human.split('_')[0][3:]

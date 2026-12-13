@@ -326,7 +326,7 @@ struct CardSheet: View {
                 GroupLabel(text: "叠「租金翻倍」 · 每张占 1 次出牌")
                 ChipRow {
                     ForEach(0...maxD, id: \.self) { n in
-                        ChipButton(title: n == 0 ? "不叠" : "叠 \(n) 张（×\(1 << n)）", on: doubles == n) { doubles = n }
+                        ChipButton(title: n == 0 ? "不叠" : "×\(1 << n)", on: doubles == n) { doubles = n }
                     }
                 }
             }
@@ -400,12 +400,12 @@ struct CardSheet: View {
                         Button("盖在\(Meta.current.colorName(s.color))上") { send(GameAction(type: "PLAY_ACTION", cardId: c.id, setId: s.id)) }.buttonStyle(.wine)
                     }
                 } else {
-                    Button("在桌上选一组完整地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
+                    Button("选一组完整地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
                 }
             case "slyDeal":
-                Button("在桌上选要拿走的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
+                Button("选要拿走的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
             case "forcedDeal":
-                Button("在桌上选要交换的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
+                Button("选要交换的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
             case "dealBreaker", "liquidation":
                 let sets = (p.targets ?? []).compactMap { sid in session.view?.players[safe: session.opponent]?.sets.first { $0.id == sid } }
                 if sets.count <= 3 {
@@ -416,7 +416,7 @@ struct CardSheet: View {
                         .buttonStyle(.wine)
                     }
                 } else {
-                    Button(p.kind == "dealBreaker" ? "在桌上选要抢的整套" : "在桌上选要清算的整套") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
+                    Button(p.kind == "dealBreaker" ? "选要抢的整套地产" : "选要清算的整套地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
                 }
             case "bankruptcy":
                 Button("打出，拿走\(opp)银行全部 \(p.amount ?? 0)M") { send(.action(c.id)) }.buttonStyle(.wine)
@@ -424,14 +424,34 @@ struct CardSheet: View {
                 Button("打出 Huge Win") { send(.action(c.id)) }.buttonStyle(.wine)
             case "property":
                 let cols = p.colors ?? []
-                if cols.count == 1 {
+                if cols.count < 2 {
                     Button("打出地产") { PlayFlow.play(c.id, session: session, table: table) }.buttonStyle(.wine)
                 } else {
-                    ForEach(cols, id: \.color) { k in
-                        Button("当作\(Meta.current.colorName(k.color))打出") {
-                            send(.property(c.id, color: k.color, setId: (k.setIds ?? []).count == 1 ? k.setIds?.first : nil))
+                    // 多色地产（网页端 .cpicks）：两列色块，颜色本身就是标签；打出去正好凑满一套的颜色描一圈金边
+                    let mySets = session.view?.players[safe: session.me]?.sets ?? []
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(cols, id: \.color) { k in
+                            let fills = (k.setIds ?? []).contains { id in mySets.first { $0.id == id }.map { $0.cards.count == $0.size - 1 } ?? false }
+                            Button {
+                                send(.property(c.id, color: k.color))
+                            } label: {
+                                HStack(spacing: 10) {
+                                    RoundedRectangle(cornerRadius: 7, style: .circular).fill(Theme.propertyColor(k.color))
+                                        .overlay(RoundedRectangle(cornerRadius: 7, style: .circular).strokeBorder(Theme.ink.opacity(0.1), lineWidth: 1))
+                                        .frame(width: 22, height: 22)
+                                    Text(Meta.current.colorName(k.color)).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.ink)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(height: 48)
+                                .background(Capsule().fill(fills ? Theme.paper : Theme.mist))
+                                .overlay(Capsule().stroke(fills ? Theme.gold : .clear, lineWidth: 2).padding(-1))
+                                .shadow(color: fills ? Theme.gold.opacity(0.25) : .clear, radius: 8, y: 6)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(PressScale())
+                            .accessibilityLabel("当作\(Meta.current.colorName(k.color))打出")
                         }
-                        .buttonStyle(.wine)
                     }
                 }
             default:
