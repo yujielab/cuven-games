@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 一张牌（网页端 .card）：卡图按 0.6437 的比例裁满，圆角 7.5%，没有描边，只靠柔和的投影和底色区分。
+/// 一张牌（网页端 .card）：卡图按 2/3 的比例裁满，圆角 7.5%，没有描边，只靠柔和的投影和底色区分。
 /// 双色多功能地产当成另一种颜色用时整张倒过来，和实体牌一样
 struct CardView: View {
     /// nil = 背面
@@ -10,6 +10,8 @@ struct CardView: View {
     /// 多功能地产现在当成哪种颜色（决定正放还是倒放）
     var asColor: String? = nil
     var shadow = true
+    /// 圆角（默认牌宽的 7.5%；手牌张数里的小牌背是 2）
+    var corner: CGFloat? = nil
 
     @Environment(\.displayScale) private var scale
     @State private var loaded: Loaded?
@@ -26,7 +28,7 @@ struct CardView: View {
     private var key: String { "\(face)@\(bucket.rawValue)" }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: width * 0.075, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: corner ?? width * 0.075, style: .circular)
         ZStack {
             if let img = CardImages.shared.cached(face, bucket) ?? (loaded?.key == key ? loaded?.image : nil) {
                 Image(uiImage: img)

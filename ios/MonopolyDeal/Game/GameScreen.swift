@@ -1,7 +1,7 @@
 import SwiftUI
 import Observation
 
-/// 牌桌上只属于界面的状态：点开的那张手牌、打开的面板
+/// 牌桌上只属于界面的状态：点开的那张手牌、打开的面板、弧形轨道滑到了哪
 @MainActor
 @Observable
 final class TableState {
@@ -23,6 +23,8 @@ final class TableState {
     var sheet: Sheet?
     /// 回应 / 弃牌面板被手动收起（网页端点主按钮再打开）
     var answerHidden = false
+    /// 地产区放不下、滑着看时滑到了哪（"me" / "opp"：第一项中心的角度）。nil：按网页端，离整排正中最近的一组正对中线
+    var scroll: [String: Double] = [:]
 
     func open(_ s: Sheet) {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = s }
@@ -35,41 +37,32 @@ final class TableState {
 }
 
 /// 对局页（网页端 gameHTML）：从上到下——顶部信息条 → 对方地产区（弧形，和自己这块互为镜像）→ 中间一排（两边颜色格、
-/// 中央回合指示器）→ 自己的地产区 → 扇形手牌 → 主按钮。展开的 Duo / iPad 分两栏：左栏牌桌，右栏手牌和主按钮（不放对局记录）
+/// 中央回合指示器）→ 自己的地产区 → 扇形手牌 → 主按钮。排版全照网页端（DealCore 的 TableLayout）。
+/// 展开的 Duo / 横屏宽屏分两栏：左栏牌桌，右栏手牌和主按钮（不放对局记录，上面空着的地方放点开的牌）
 struct GameScreen: View {
     let session: GameSession
     @State private var table = TableState()
 
     var body: some View {
-        GeometryReader { g in
-            let wide = g.size.width >= 600 && g.size.width > g.size.height * 0.9
-            ZStack {
-                Theme.paper.ignoresSafeArea()
-                if wide {
-                    HStack(spacing: 0) {
-                        TableColumn(session: session, table: table, size: CGSize(width: g.size.width / 2, height: g.size.height), screen: g.size)
-                            .frame(width: g.size.width / 2)
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 8)
-                            CardPreview(session: session, table: table)
-                            HandFan(session: session, table: table, width: g.size.width / 2 - 24, cardWidth: min(96, g.size.width * 0.09))
-                            Dock(session: session, table: table)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(width: g.size.width / 2)
-                    }
-                } else {
-                    let hw = TableSizes.handCard(g.size)
-                    let handH = hw / Theme.cardRatio + 26 + 8 + hw * 0.26
-                    let tableH = max(300, g.size.height - handH - 66)
-                    VStack(spacing: 0) {
-                        TableColumn(session: session, table: table, size: CGSize(width: g.size.width, height: tableH), screen: g.size)
-                            .frame(height: tableH)
-                        HandFan(session: session, table: table, width: g.size.width, cardWidth: hw)
-                        Dock(session: session, table: table)
+        GeometryReader { outer in
+            let safe = outer.safeAreaInsets
+            GeometryReader { g in
+                let size = g.size
+                // 网页端：@media (min-width: 820px) and (min-aspect-ratio: 5/4) and (min-height: 500px)
+                let split = size.width >= 820 && size.width >= size.height * 1.25 && size.height >= 500
+                ZStack(alignment: .topLeading) {
+                    Theme.paper
+                    WebTable(session: session, table: table, size: size, safe: safe, split: split)
+                    if split {
+                        let paneW = (size.width - max(10, safe.leading) - max(10, safe.trailing) - 28) / 2
+                        CardPreview(session: session, table: table)
+                            .frame(width: paneW, height: max(0, size.height * 0.45))
+                            .offset(x: max(10, safe.leading) + paneW + 28, y: safe.top + 12)
                     }
                 }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
+            .ignoresSafeArea()
         }
         .overlay { GameSheets(session: session, table: table) }
         .onChange(of: session.options?.respond?.pendingId) { _, new in
@@ -89,44 +82,11 @@ struct GameScreen: View {
             // 点开的那张已经不在手里（打出去了、被弃了）：收起面板
             if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
         }
+        .onChange(of: session.view?.turn.number) { _, _ in
+            // 换了回合：滑过的弧形轨道回到「正中那组正对中线」
+            table.scroll = [:]
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: session.batch?.serial)
-    }
-}
-
-/// 牌桌那一列：信息条、对方地产区、中间一排、自己的地产区
-struct TableColumn: View {
-    let session: GameSession
-    let table: TableState
-    /// 牌桌这一列能用的大小（手机上是扣掉手牌和主按钮以后的）
-    let size: CGSize
-    /// 整个窗口（网页端的 vw / svh 按它算）
-    let screen: CGSize
-
-    var body: some View {
-        let mh = TableSizes.midHeight(screen)
-        let zoneH = max(110, (size.height - mh) / 2)
-        let s = ArcMath.sagitta(size.width, zoneH)
-        // 牌的大小：网页端的桌面卡宽，再按两块的高度收——对方那块要让出顶栏下面那个兜，自己那块要让出弧的弯度
-        var pocket = 50 + min(40, max(20, zoneH * 0.12))
-        var th = min(zoneH - 41 - pocket - 10, zoneH - 41 - s - 14, TableSizes.tableCard(screen) / Theme.cardRatio)
-        if th < 60 {
-            // 矮屏（Duo 合上的外屏横着）：兜放浅，紧贴顶栏
-            pocket = 54
-            th = min(zoneH - 41 - pocket - 10, zoneH - 41 - s - 14, TableSizes.tableCard(screen) / Theme.cardRatio)
-        }
-        let tw = max(30, th * Theme.cardRatio)
-        return VStack(spacing: 0) {
-            OppZone(session: session, table: table, cardWidth: tw, pocket: pocket)
-                .frame(height: zoneH)
-            MidRow(session: session, table: table, height: mh)
-            MyZone(session: session, table: table, cardWidth: tw)
-                .frame(height: zoneH)
-        }
-        .overlay(alignment: .top) {
-            TopBar(session: session, table: table)
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-        }
     }
 }
 
@@ -134,19 +94,10 @@ extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
-/// 尺寸（网页端的 CSS 变量）
-enum TableSizes {
-    /// 桌面卡宽：clamp(46px, min(13.4vw, 8.8svh), 76px)
-    static func tableCard(_ s: CGSize) -> CGFloat { min(76, max(46, min(s.width * 0.134, s.height * 0.088))) }
-    /// 手牌卡宽：clamp(56px, min(20.5vw, 10.5svh), 100px)
-    static func handCard(_ s: CGSize) -> CGFloat { min(100, max(56, min(s.width * 0.205, s.height * 0.105))) }
-    /// 中间一排的高：clamp(60px, 9svh, 88px)
-    static func midHeight(_ s: CGSize) -> CGFloat { min(88, max(60, s.height * 0.09)) }
-}
-
 // MARK: - 顶部信息条
 
-/// 一整条胶囊：平时说这一刻的状态（轮到谁、要做什么、连接情况），有提示时换成提示；点开是下拉面板（设置、表情、聊天）
+/// 一整条胶囊（网页端 .tb-info）：平时说这一刻的状态（轮到谁、要做什么、连接情况），有提示时换成提示——
+/// 提示是曜石黑底香槟字，出错是酒红底白字。下沿一道小横条：点开是下拉面板（设置、表情、聊天）
 struct TopBar: View {
     let session: GameSession
     let table: TableState
@@ -155,32 +106,26 @@ struct TopBar: View {
         let n = session.notice
         let tone: StageText.Tone = n.map { $0.kind == .error ? .err : .note } ?? StageText.tone(session)
         let text = n?.text ?? StageText.line(session)
+        let fg = fg(tone)
         Button {
             if session.view?.isOver == true { table.open(.result) } else { table.open(.drawer) }
         } label: {
-            ZStack(alignment: .bottom) {
+            ZStack(alignment: .top) {
                 Text(text)
-                    .font(.ui(14, .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
                     .padding(.horizontal, 18)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentTransition(.opacity)
-                Capsule().fill(fg(tone).opacity(0.18)).frame(width: 26, height: 3).padding(.bottom, 4)
+                RoundedRectangle(cornerRadius: 2).fill(fg.opacity(0.18)).frame(width: 26, height: 3).offset(y: 37)
             }
-            .foregroundStyle(fg(tone))
-            .frame(height: 44)
-            .frame(maxWidth: 460)
-            .background {
-                switch tone {
-                case .err: Capsule().fill(Theme.wineGrad)
-                case .note: Capsule().fill(Theme.ink)
-                default: Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color.white.opacity(0.75)))
-                }
-            }
-            .clipShape(Capsule())
+            .foregroundStyle(fg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { background(tone) }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .circular))
             .shadow(color: Theme.ink.opacity(0.1), radius: 7, y: 4)
-            .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.05), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .circular).stroke(Theme.ink.opacity(0.05), lineWidth: 1).padding(-0.5))
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.2), value: text)
@@ -190,6 +135,15 @@ struct TopBar: View {
             if session.notice?.id == n.id { session.notice = nil }
         }
         .accessibilityHint(session.view?.isOver == true ? "点开看结果" : "点开：更多、表情和消息")
+    }
+
+    @ViewBuilder
+    private func background(_ t: StageText.Tone) -> some View {
+        switch t {
+        case .err: Theme.wineGrad
+        case .note: Theme.ink
+        default: Rectangle().fill(.ultraThinMaterial).overlay(Color.white.opacity(0.94))
+        }
     }
 
     private func fg(_ t: StageText.Tone) -> Color {

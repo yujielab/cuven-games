@@ -152,48 +152,6 @@ struct Segmented: View {
 
 // MARK: - 小部件
 
-/// 手牌张数：一张小牌背 + ×N（网页端 .hc）
-struct HandCountChip: View {
-    let count: Int
-    var over = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            CardView(cardId: nil, width: 16, shadow: false)
-                .shadow(color: Theme.ink.opacity(0.18), radius: 1.5, x: -1)
-            Text("×\(count)")
-                .font(.num(13, .semibold))
-                .foregroundStyle(over ? .white : Theme.ink2)
-                .padding(.horizontal, over ? 6 : 0)
-                .background(Capsule().fill(over ? Theme.wine : .clear))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(Theme.paper).shadow(color: Theme.ink.opacity(0.08), radius: 4, y: 2))
-        .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1))
-        .accessibilityElement()
-        .accessibilityLabel("手牌 \(count) 张")
-    }
-}
-
-/// 赢需要几套：一格一套，凑齐的那格涂成那套的颜色（网页端 .slots）
-struct SetSlots: View {
-    let full: [String]
-    let need: Int
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<max(need, 1), id: \.self) { k in
-                Capsule()
-                    .fill(k < full.count ? Theme.propertyColor(full[k]) : Theme.mist2)
-                    .frame(width: 22, height: 10)
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel("已凑齐 \(min(full.count, need)) / \(need) 套")
-    }
-}
-
 /// 转圈
 struct Spinner: View {
     var color: Color = Theme.ink2

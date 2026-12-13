@@ -19,8 +19,8 @@ enum Theme {
     static let goldLine = Color(hex: 0xe3c477)
     static let emerald = Color(hex: 0x0f5c46)
 
-    /// 牌的宽高比（网页端 --ratio）：卡图按这个比例裁（object-fit: cover）
-    static let cardRatio: CGFloat = 0.6437
+    /// 牌的宽高比（网页端 --ratio：读到卡图后按图校准，卡图是 720×1080，即 2/3）
+    static let cardRatio: CGFloat = 2.0 / 3.0
 
     static var wineGrad: LinearGradient {
         LinearGradient(stops: [.init(color: wineHi, location: 0), .init(color: wine, location: 0.58), .init(color: wineDown, location: 1)],
@@ -36,6 +36,13 @@ enum Theme {
     static var goldFace: LinearGradient {
         LinearGradient(stops: [.init(color: goldHi, location: 0), .init(color: Color(hex: 0xd8b867), location: 0.45), .init(color: gold, location: 1)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// color-mix(in srgb, 颜色 amount, 白)：成套说明的淡色底
+    static func mix(_ key: String?, _ amount: Double) -> Color {
+        guard let hex = Meta.current.color(key)?.hex, let n = Int(hex.dropFirst(), radix: 16) else { return mist }
+        func ch(_ c: Int) -> Double { (Double(c) * amount + 255 * (1 - amount)) / 255 }
+        return Color(.sRGB, red: ch(n >> 16), green: ch((n >> 8) & 255), blue: ch(n & 255), opacity: 1)
     }
 
     static func propertyColor(_ key: String?) -> Color {

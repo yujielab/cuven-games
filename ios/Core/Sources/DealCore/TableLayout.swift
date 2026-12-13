@@ -123,6 +123,8 @@ public struct TableInput: Equatable, Sendable {
     public var stake: Int
     /// 本局倍率牌子（对方外弧外面）的宽、高；stake > 1 时才有
     public var stakeW: Double = 0, stakeH: Double = 22
+    /// 展开的 Duo / 横屏宽屏：分成左右两栏（左栏牌桌，右栏手牌和主按钮），中间空出 28 的折痕
+    public var split = false
     /// 用户滑过的弧形轨道（放不下时）：第一项中心的角度。nil：按「离整排正中最近的一组正对中线」
     public var scrollMe: Double? = nil
     public var scrollOpp: Double? = nil
@@ -199,6 +201,8 @@ public struct MidLayout: Equatable, Sendable {
 
 public struct VRects: Equatable, Sendable {
     public var top: TRect, bar: TRect, opp: TRect, mid: TRect, me: TRect, hand: TRect, dock: TRect
+    /// 牌桌那一栏（手机上是整个屏幕宽）：弧两头能伸到哪、中间一排两边到哪
+    public var pane: TRect
     /// 手牌卡宽、手牌下面的留白、上面的留白
     public var hw: Double, hb: Double, hpad: Double
     /// 主按钮高
@@ -226,7 +230,7 @@ struct CSSVals {
 
 final class TableEngine {
     let inp: TableInput
-    let css: CSSVals
+    var css: CSSVals
     var oup = 0.0, zcut = 0.0, mfl = 0.0
     var zoneTh: [String: Double] = [:]
     var arcScroll: [String: Double] = [:]
@@ -245,6 +249,7 @@ final class TableEngine {
             btn: short720 ? 48 : 52,
             gap: 6,
             gpl: max(10, inp.safe.l), gpr: max(10, inp.safe.r))
+        if inp.split { css.hw = clamp(VH * 0.11, 56, 84) }
     }
 
     func run() -> TableLayout {
@@ -267,6 +272,7 @@ final class TableEngine {
 
     // 竖向 flex：顶栏 → 对方地产区（margin-top: -oup）→ 中间一排 → 自己的地产区 → 手牌（margin-top: -14）→ 主按钮
     func vertical() -> VRects {
+        if inp.split { return verticalSplit() }
         let VW = inp.W, VH = inp.H, safe = inp.safe
         let hpad = 24.0
         let hw = css.hw
@@ -291,7 +297,40 @@ final class TableEngine {
         let dock = TRect(x: 0, y: max(y + handH + css.gap, VH - dockH), w: VW, h: dockH)
         var bar = TRect(x: css.gpl, y: top.y + 3, w: VW - css.gpl - css.gpr, h: 44)
         if bar.w > 460 { bar.x = css.gpl + (bar.w - 460) / 2; bar.w = 460 }
-        return VRects(top: top, bar: bar, opp: opp, mid: mid, me: me, hand: hand, dock: dock, hw: hw, hb: hb, hpad: hpad, btn: css.btn)
+        return VRects(top: top, bar: bar, opp: opp, mid: mid, me: me, hand: hand, dock: dock, pane: TRect(x: 0, y: 0, w: VW, h: VH),
+                      hw: hw, hb: hb, hpad: hpad, btn: css.btn)
+    }
+
+    /// 两栏：左栏顶栏 → 对方地产区 → 中间一排 → 自己的地产区（底下留安全区 + 14）；右栏手牌和主按钮贴底
+    func verticalSplit() -> VRects {
+        let VW = inp.W, VH = inp.H, safe = inp.safe
+        let fold = 28.0
+        let paneW = (VW - css.gpl - css.gpr - fold) / 2
+        let lx = css.gpl, rx = css.gpl + paneW + fold
+        let hpad = 24.0
+        let hw = css.hw
+        let hb = 8 + hw * 0.26
+        let handH = hw / inp.ratio + hpad + hb
+        let top = TRect(x: lx, y: safe.t + 6, w: paneW, h: 50)
+        let midH = css.mh + oup + zcut + mfl
+        let fixed = top.y + top.h + midH + 3 * css.gap + safe.b + 14
+        let free = VH - fixed + oup
+        let zh = max(free / 2, 0)
+        let zOpp = max(css.minOpp, zh), zMe = max(css.minMe, zh)
+        var y = top.y + top.h + css.gap - oup
+        let opp = TRect(x: lx, y: y, w: paneW, h: zOpp)
+        y += zOpp + css.gap
+        let mid = TRect(x: lx, y: y, w: paneW, h: midH)
+        y += midH + css.gap
+        let me = TRect(x: lx, y: y, w: paneW, h: zMe)
+        let dockH = css.btn + safe.b + 6
+        let rw = paneW + (safe.r - css.gpr)
+        let dock = TRect(x: rx, y: VH - dockH, w: rw, h: dockH)
+        let hand = TRect(x: rx, y: dock.y - handH, w: rw, h: handH)
+        var bar = TRect(x: lx, y: top.y + 3, w: paneW, h: 44)
+        if bar.w > 460 { bar.x = lx + (bar.w - 460) / 2; bar.w = 460 }
+        return VRects(top: top, bar: bar, opp: opp, mid: mid, me: me, hand: hand, dock: dock, pane: TRect(x: lx, y: 0, w: paneW, h: VH),
+                      hw: hw, hb: hb, hpad: hpad, btn: css.btn)
     }
 
     func layoutHand(_ V: VRects) -> HandLayout {
@@ -299,7 +338,7 @@ final class TableEngine {
         let hw = V.hw.rounded()
         let hh = (V.hw / inp.ratio).rounded()
         let cw = V.hand.w
-        let hardL = inp.safe.l > 0.5, hardR = inp.safe.r > 0.5
+        let hardL = inp.split || inp.safe.l > 0.5, hardR = inp.safe.r > 0.5
         let fan = n > 1 ? fanFor(n: n, hw: hw, hh: hh, cw: cw, pad: V.hb, hardL: hardL, hardR: hardR) : nil
         let step = fan?.step ?? (n < 2 ? hw : 44)
         let wide = hw + Double(n - 1) * step
@@ -371,8 +410,9 @@ final class TableEngine {
         let W = R.w.rounded(), Hh = R.h.rounded()
         let ratio = inp.ratio
         let s = inp.safe
-        let l0 = max(0, R.x - s.l), r0 = max(0, (inp.W - s.r) - (R.x + R.w))
-        var bl = Bleed(l: l0, r: r0, vl: R.x, vr: inp.W - R.x - R.w, hl: s.l > 0.5, hr: s.r > 0.5)
+        let gr = V.pane
+        let l0 = max(0, R.x - max(gr.x, s.l)), r0 = max(0, min(gr.maxX, inp.W - s.r) - R.maxX)
+        var bl = Bleed(l: l0, r: r0, vl: max(0, R.x - gr.x), vr: max(0, gr.maxX - R.maxX), hl: s.l > 0.5 || gr.x > 2, hr: s.r > 0.5 || gr.maxX < inp.W - 2)
         if inv { bl = Bleed(l: bl.r, r: bl.l, vl: bl.vr, vr: bl.vl, hl: bl.hr, hr: bl.hl) }
         var g = arcGeom(W, Hh, ext: max(bl.vl, bl.vr) + 16, drop: inv ? 40 : .infinity)
         var U: ZonePocket? = nil
@@ -641,7 +681,8 @@ final class TableEngine {
         let W = V.hand.w.rounded(), H = V.hand.h.rounded()
         let g = arcGeom(W, H)
         let mg = me.g
-        let ox = mg.cx + V.me.x - V.hand.x, oy = mg.cy + V.me.y - V.hand.y, Ro = mg.R2 - 10
+        var ox = mg.cx + V.me.x - V.hand.x, oy = mg.cy + V.me.y - V.hand.y, Ro = mg.R2 - 10
+        if inp.split { ox = g.cx; oy = g.cy; Ro = g.R1 }
         let E = 48.0
         func y(_ cx: Double, _ cy: Double, _ R: Double, _ x: Double) -> Double { cy - sqrt(max(0, R * R - (x - cx) * (x - cx))) }
         let xl = -E - inp.safe.l, xr = W + E + inp.safe.r
@@ -679,7 +720,7 @@ final class TableEngine {
         if cramp { top = top0 }
         let D = max(44, min(100, W * 0.24, bot - top - 4)).rounded()
         let yc = (top + bot) / 2
-        let xl = 0 - mr.x + 6, xr = inp.W - mr.x - 6
+        let xl = V.pane.x - mr.x + 6, xr = V.pane.maxX - mr.x - 6
         func side(_ s: Double) -> MidSide {
             let bw = 126.0, bh = 12.0
             let inner = cx + s * (D / 2 + 12)
