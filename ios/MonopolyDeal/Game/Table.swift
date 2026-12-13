@@ -778,8 +778,15 @@ struct GaugeView: View {
     let D: Double
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
-            content(now: ctx.date)
+        // 只有倒计时在走时才每 0.25 秒重画；不限时（出牌阶段）就是静止的
+        Group {
+            if session.clock != nil && session.view?.isOver != true {
+                TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                    content(now: ctx.date)
+                }
+            } else {
+                content(now: Date())
+            }
         }
         .frame(width: D, height: D)
         .accessibilityElement()
@@ -1064,10 +1071,15 @@ struct GlowPulse: ViewModifier {
                     .opacity(reduce ? 0 : on ? 0.93 : 0)
             )
             .onAppear {
-                guard !reduce else { return }
+                guard !reduce, !Motion.uiTest else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
             }
     }
+}
+
+/// UI 测试（截图）时不放一直循环的动画：不然 XCUITest 一直等不到界面空闲
+enum Motion {
+    static let uiTest = ProcessInfo.processInfo.arguments.contains("-MDTest")
 }
 
 // MARK: - 主按钮那一排
@@ -1348,7 +1360,7 @@ struct PickGlow: View {
             .shadow(color: Theme.wine.opacity(0.32), radius: 8, y: 6)
             .shadow(color: Theme.wine.opacity(on ? 0.6 : 0), radius: 13, y: 8)
             .onAppear {
-                guard !reduce else { return }
+                guard !reduce, !Motion.uiTest else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
             }
     }

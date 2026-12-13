@@ -9,7 +9,7 @@ final class ScreenshotTests: XCTestCase {
 
     private func launch(_ page: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-MDDemo", page]
+        app.launchArguments = ["-MDDemo", page, "-MDTest"]
         app.launch()
         // 卡图在后台解码：等一会儿再拍
         Thread.sleep(forTimeInterval: 2.5)
