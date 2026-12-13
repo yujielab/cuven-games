@@ -45,6 +45,8 @@ final class TableState {
     var stamp: StampInfo?
     /// 对方刚打出的牌（在正中亮相）
     var reveal: RevealInfo?
+    /// 赌一把的老虎机
+    var slot: SlotInfo?
     /// 对方这回合刚打了什么（顶栏一直写着，换回合就不算了）
     var lastOpp: LastOpp?
     /// 拉开的地产区（网页端 S.zoneOpen）：哪一块、拉开了多少
@@ -133,9 +135,10 @@ struct GameScreen: View {
     private var overlays: some View {
         ZStack {
             RevealLayer(table: table)
-            StampLayer(table: table)
             GameSheets(session: session, table: table)
             if table.drawer { DrawerLayer(session: session, table: table) }
+            SlotLayer(table: table)
+            StampLayer(table: table)
         }
     }
 }
@@ -152,6 +155,25 @@ struct RevealLayer: View {
                 .id(r.id)
             }
             .ignoresSafeArea()
+        }
+    }
+}
+
+/// 赌一把的老虎机（网页端 .slot，z-index 47）
+struct SlotLayer: View {
+    let table: TableState
+    var body: some View {
+        if let s = table.slot {
+            GeometryReader { outer in
+                let safe = outer.safeAreaInsets
+                GeometryReader { g in
+                    SlotView(info: s, size: g.size, safe: safe) {
+                        if table.slot?.id == s.id { table.slot = nil }
+                    }
+                    .id(s.id)
+                }
+                .ignoresSafeArea()
+            }
         }
     }
 }

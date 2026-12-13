@@ -1,4 +1,5 @@
 import SwiftUI
+import DealCore
 
 // 一次更新带来的事件 → 声音、印章（网页端 playEvents / stamp）：牌落桌、收钱的金币声、「反对行动！」那种砸下来的大字、
 // 轮到自己的提示音、赢 / 输的收尾
@@ -78,18 +79,18 @@ enum TableFX {
             case "hugeWin":
                 stamp("HUGE WIN", r["by"]?.int == me ? .gold : .red)
             case "gamble":
-                // 赌一把：拉杆、转轮、停下，赢了翻倍 / 头奖，没中落空
-                sfx.play("lever")
-                for k in 0..<10 { sfx.play("reel", delay: 0.25 + Double(k) * 0.09) }
-                for k in 0..<3 { sfx.play("reelStop", delay: 1.0 + Double(k) * 0.35) }
-                if r["won"]?.bool == true {
-                    let mult = Double(r["mult"]?.int ?? 2)
-                    sfx.play(mult >= 4 ? "jackpot" : "double", delay: 1.8, arg: log2(max(2, mult)))
-                    sfx.play("chips", delay: 1.92)
-                    if (r["jackpot"]?.int ?? 0) > 0 { sfx.play("jackpot", delay: 2.4) }
-                } else {
-                    sfx.play("bust", delay: 1.8)
-                }
+                // 赌一把：老虎机（声音、结果都在 SlotView 里按转轮停下的时刻放）
+                let mine = e.player == me
+                let won = r["won"]?.bool == true
+                let mult = r["mult"]?.int ?? 2
+                let jp = r["jackpot"]?.int ?? 0
+                let base = r["base"]?.int ?? 0
+                let amount = r["amount"]?.int ?? 0
+                let doubled = !(r["doubles"]?.array ?? []).isEmpty
+                let nm = session.playerName(e.player ?? opp)
+                let result = won ? "赢了！\(base)M → \(amount)M\(jp > 0 ? " · 奖池 +\(jp) 张" : "")" : "没中，这张牌\(doubled ? "和租金翻倍" : "")作废"
+                table.slot = SlotInfo(title: mine ? "赌一把 · 押 ×\(mult)" : "\(nm) 押 ×\(mult)", result: result, won: won,
+                                      plan: SlotPlan.gamble(won: won, mult: mult, jackpot: jp > 0), mine: mine, big: mult >= 4 || jp > 0, jackpot: jp > 0)
             case "turnStart":
                 if e.player == me { sfx.play("turn", delay: 0.2); Haptics.tap() }
             case "gameOver":
