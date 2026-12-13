@@ -62,6 +62,7 @@ struct GameSheets: View {
             case .play(let id): PickSheet(session: session, table: table, cardId: id)
             case .bank(let seat): BankSheet(session: session, seat: seat)
             case .move(let id): MoveSheet(session: session, table: table, cardId: id)
+            case .setPick(let seat, let setId): SetPickSheet(session: session, table: table, seat: seat, setId: setId)
             case .drawer: DrawerSheet(session: session, table: table)
             case .result: ResultSheet(session: session, table: table)
             }
@@ -277,6 +278,9 @@ struct CardSheet: View {
         }
         .onAppear {
             if let p = h?.play, p.kind == "rent" { color = (p.colors ?? []).max { ($0.amount ?? 0) < ($1.amount ?? 0) }?.color }
+            // 倍率弧上已经选了赌几倍：面板里先选好
+            if table.betPreset > 0, (h?.play?.bets ?? []).contains(table.betPreset) { bet = table.betPreset }
+            table.betPreset = 0
         }
     }
 
@@ -376,12 +380,12 @@ struct CardSheet: View {
                         Button("盖在\(Meta.current.colorName(s.color))上") { send(GameAction(type: "PLAY_ACTION", cardId: c.id, setId: s.id)) }.buttonStyle(.wine)
                     }
                 } else {
-                    Button("选一组完整地产") { table.open(.play(c.id)) }.buttonStyle(.wine)
+                    Button("在桌上选一组完整地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
                 }
             case "slyDeal":
-                Button("选要拿走的地产") { table.open(.play(c.id)) }.buttonStyle(.wine)
+                Button("在桌上选要拿走的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
             case "forcedDeal":
-                Button("选要交换的地产") { table.open(.play(c.id)) }.buttonStyle(.wine)
+                Button("在桌上选要交换的地产") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
             case "dealBreaker", "liquidation":
                 let sets = (p.targets ?? []).compactMap { sid in session.view?.players[safe: session.opponent]?.sets.first { $0.id == sid } }
                 if sets.count <= 3 {
@@ -392,7 +396,7 @@ struct CardSheet: View {
                         .buttonStyle(.wine)
                     }
                 } else {
-                    Button(p.kind == "dealBreaker" ? "选要抢的整套地产" : "选要清算的整套地产") { table.open(.play(c.id)) }.buttonStyle(.wine)
+                    Button(p.kind == "dealBreaker" ? "在桌上选要抢的整套" : "在桌上选要清算的整套") { PlayFlow.startTarget(c.id, session: session, table: table) }.buttonStyle(.wine)
                 }
             case "bankruptcy":
                 Button("打出，拿走\(opp)银行全部 \(p.amount ?? 0)M") { send(.action(c.id)) }.buttonStyle(.wine)
@@ -795,5 +799,39 @@ struct CardPreview: View {
             Text("点一张手牌看看能怎么打").font(.ui(14)).foregroundStyle(Theme.ink2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - 选目标：一组里有好几张能选（网页端 set 面板）
+
+/// 在桌上选目标时点了一组、里面不止一张能选：列出这组的牌，点一张就选它
+struct SetPickSheet: View {
+    let session: GameSession
+    let table: TableState
+    let seat: Int
+    let setId: Int
+
+    var body: some View {
+        let s = session.view?.players[safe: seat]?.sets.first { $0.id == setId }
+        let t = table.target
+        SheetPage {
+            SheetTitle(title: t?.prompt ?? "选一张", sub: s.map { "\(seat == session.me ? "我的" : "\(session.playerName(seat)) 的")\(Meta.current.colorName($0.color))：点一张" })
+            if let s {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(s.cards, id: \.self) { id in
+                            let ok = t?.valid.contains(id) == true && t?.owner == seat
+                            TileCard(cardId: id, width: 84, asColor: s.color, on: false, enabled: ok) {
+                                table.close()
+                                PlayFlow.pickTarget(bySet: false, id: id, owner: seat, session: session, table: table)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 14)
+                }
+            }
+        } acts: {
+            Button("取消") { table.close() }.buttonStyle(.mist)
+        }
     }
 }

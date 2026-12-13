@@ -14,6 +14,8 @@ final class TableState {
         case bank(Int)
         /// 调整自己桌上的一张地产（多功能地产换颜色）
         case move(Int)
+        /// 选目标时一组里不止一张能选：挑一张
+        case setPick(seat: Int, setId: Int)
         /// 顶部信息条拉下来：设置、表情、聊天、弃牌堆、认输
         case drawer
         /// 结束页
@@ -25,6 +27,14 @@ final class TableState {
     var answerHidden = false
     /// 地产区放不下、滑着看时滑到了哪（"me" / "opp"：第一项中心的角度）。nil：按网页端，离整排正中最近的一组正对中线
     var scroll: [String: Double] = [:]
+    /// 刚多出牌的那一组（"me" / "opp" → 原来顺序里的位置）：看不见就转过去
+    var fresh: [String: Int] = [:]
+    /// 点了收租卡：主按钮那里弹出倍率弧（×1 直接打出，×2–×5 赌一把），这张牌抬起来（网页端 S.pick）
+    var pick: Int?
+    /// 倍率弧上选了赌几倍、还要在面板里选颜色 / 翻倍：打开面板时先选好
+    var betPreset = 0
+    /// 在桌上选目标（网页端 S.target）：狡猾交易 / 强买强卖点一张地产，抢整套 / 清算 / 盖房屋旅馆点一组
+    var target: TargetMode?
 
     func open(_ s: Sheet) {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = s }
@@ -34,6 +44,22 @@ final class TableState {
     func close() {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = nil }
     }
+}
+
+/// 在桌上选目标：能选的那组 / 那张亮起来，别的变淡；主按钮换成「取消选择」，顶栏写着要选什么
+struct TargetMode: Equatable {
+    var cardId: Int
+    var kind: String
+    /// true：点一组（抢整套、清算、盖房屋旅馆）；false：点一张地产（狡猾交易、强买强卖）
+    var bySet: Bool
+    /// 在谁那边选
+    var owner: Int
+    var valid: Set<Int>
+    /// 强买强卖：先选自己要交出的（give），再选对方的（take）
+    var step: String? = nil
+    var take: [Int] = []
+    var give: Int? = nil
+    var prompt: String
 }
 
 /// 对局页（网页端 gameHTML）：从上到下——顶部信息条 → 对方地产区（弧形，和自己这块互为镜像）→ 中间一排（两边颜色格、
@@ -83,10 +109,37 @@ struct GameScreen: View {
             if case .card(let id) = table.sheet, !ids.contains(id) { table.close() }
         }
         .onChange(of: session.view?.turn.number) { _, _ in
-            // 换了回合：滑过的弧形轨道回到「正中那组正对中线」
-            table.scroll = [:]
+            // 换了回合：没选完的目标、倍率弧都收起
+            table.target = nil
+            table.pick = nil
+        }
+        .onChange(of: ZoneIds(session.view?.players[safe: session.me])) { old, new in freshen("me", old, new) }
+        .onChange(of: ZoneIds(session.view?.players[safe: session.opponent])) { old, new in freshen("opp", old, new) }
+        .onChange(of: session.view?.players[safe: session.me]?.hand ?? []) { _, ids in
+            // 选目标用的那张牌已经不在手里：退出选目标
+            if let t = table.target, !ids.contains(t.cardId) { table.target = nil }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: session.batch?.serial)
+    }
+}
+
+extension GameScreen {
+    /// 一块里刚多出牌的一两组（打出 / 抢来）：记下来，看不见就转过去（网页端 layoutArcs 里的 fresh）。整桌都是新的（开局）就不管
+    private func freshen(_ key: String, _ old: ZoneIds, _ new: ZoneIds) {
+        let seen = Set(old.groups.flatMap { $0 })
+        guard !seen.isEmpty else { return }
+        let hits = new.groups.indices.filter { k in new.groups[k].contains { !seen.contains($0) } }
+        guard let k = hits.last, hits.count <= 2 else { return }
+        table.scroll[key] = nil
+        table.fresh[key] = k
+    }
+}
+
+/// 一块里各组（银行、各组地产、散落建筑，和桌上同一个顺序）有哪些牌
+struct ZoneIds: Equatable {
+    var groups: [[Int]]
+    init(_ p: PlayerView?) {
+        groups = TableEntries.of(p).map(\.ids)
     }
 }
 
@@ -104,8 +157,9 @@ struct TopBar: View {
 
     var body: some View {
         let n = session.notice
-        let tone: StageText.Tone = n.map { $0.kind == .error ? .err : .note } ?? StageText.tone(session)
-        let text = n?.text ?? StageText.line(session)
+        let hint = table.target?.prompt ?? (PlayFlow.pickOn(session, table) ? table.pick.flatMap { PlayFlow.pickHint($0, session: session) } : nil)
+        let tone: StageText.Tone = n.map { $0.kind == .error ? .err : .note } ?? (hint != nil ? .base : StageText.tone(session))
+        let text = n?.text ?? hint ?? StageText.line(session)
         let fg = fg(tone)
         Button {
             if session.view?.isOver == true { table.open(.result) } else { table.open(.drawer) }

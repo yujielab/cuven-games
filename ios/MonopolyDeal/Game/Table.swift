@@ -132,6 +132,13 @@ struct WebTable: View {
         inp.stakeW = StakeBadge.width(stake)
         inp.scrollMe = table.scroll["me"]
         inp.scrollOpp = table.scroll["opp"]
+        inp.freshMe = table.fresh["me"]
+        inp.freshOpp = table.fresh["opp"]
+        if let t = table.target {
+            let list = t.owner == session.me ? meE : opE
+            let f = list.firstIndex { TargetLook.of($0, t, seat: t.owner).pick || !TargetLook.of($0, t, seat: t.owner).cards.isEmpty }
+            if t.owner == session.me { inp.focusMe = f } else { inp.focusOpp = f }
+        }
         let L = TableLayout.compute(inp)
         return ZStack(alignment: .topLeading) {
             // 对方那块：整块转 180°（自成一层：张数、拉把都在这块里面）
@@ -166,6 +173,15 @@ struct WebTable: View {
                     .rotationEffect(.radians(zc.rot))
                     .offset(x: L.V.me.x + zc.left, y: L.V.me.y + zc.top)
                     .allowsHitTesting(false)
+            }
+            // 倍率弧（网页端 .dock.picking 的 .pk，z-index 32）：盖在最上面，底边和主按钮底边齐
+            if PlayFlow.pickOn(session, table), let id = table.pick {
+                let w = L.V.dock.w - 20
+                let h = PickArc.height(session, id: id, W: w)
+                PickArc(session: session, table: table, id: id, W: w)
+                    .frame(width: w, height: h, alignment: .topLeading)
+                    .offset(x: L.V.dock.x + 10, y: L.V.dock.y + L.V.btn - h)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
             }
             // 说话气泡：挂在各自的手牌张数旁边（网页端 nameEl）
             if let zc = L.opp.zcount {
@@ -267,6 +283,11 @@ struct ZoneLayer: View {
     let count: Int
     var withCount = true
 
+    /// 横着拖时按下那一刻的角度
+    @State private var dragFrom: Double?
+
+    private var key: String { mine ? "me" : "opp" }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             RingShape(cmds: z.arcPath)
@@ -302,7 +323,8 @@ struct ZoneLayer: View {
             ForEach(Array(z.items.enumerated()), id: \.element.index) { k, it in
                 if entries.indices.contains(it.index) {
                     let e = entries[it.index]
-                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, dim: false)
+                    let look = table.target.map { TargetLook.of(e, $0, seat: mine ? session.me : session.opponent) } ?? TargetLook()
+                    ZoneItemView(entry: e, item: it, tw: z.tw, inv: z.inv, mine: mine, look: look)
                         .frame(width: it.w, height: it.h, alignment: .topLeading)
                         .rotationEffect(.radians(it.ar), anchor: .top)
                         .offset(x: it.x, y: it.y)
@@ -316,11 +338,48 @@ struct ZoneLayer: View {
         }
         .frame(width: z.W, height: z.H, alignment: .topLeading)
         .clipShape(ClipIf(points: z.clip))
+        .contentShape(Rectangle())
+        .simultaneousGesture(slide, including: z.range == nil ? .subviews : .all)
         .zIndex(1)
     }
 
+    /// 放不下时整排沿圆环左右滑（网页端 arcSlide）：跟着手指转，滑过头像橡皮筋，松手按甩的速度吸到附近正对中线的一组。
+    /// 对方那块整块转了 180°：屏幕上往右拖，块里是往左
+    private var slide: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { g in
+                guard let rg = z.range, abs(g.translation.width) > abs(g.translation.height) || dragFrom != nil else { return }
+                if dragFrom == nil { dragFrom = z.a0 }
+                let sign: Double = mine ? 1 : -1
+                var v = dragFrom! + sign * Double(g.translation.width) / z.Ra
+                if v > rg.hi { v = rg.hi + Self.rubber((v - rg.hi) * z.Ra) / z.Ra } else if v < rg.lo { v = rg.lo - Self.rubber((rg.lo - v) * z.Ra) / z.Ra }
+                table.scroll[key] = v
+                table.fresh[key] = nil
+            }
+            .onEnded { g in
+                guard let rg = z.range, let s0 = dragFrom else { dragFrom = nil; return }
+                dragFrom = nil
+                let sign: Double = mine ? 1 : -1
+                let want = s0 + sign * Double(g.predictedEndTranslation.width) / z.Ra
+                var best = want, bd = Double.infinity
+                for r in z.rel {
+                    let v = max(rg.lo, min(rg.hi, -r))
+                    if abs(v - want) < bd { bd = abs(v - want); best = v }
+                }
+                Haptics.select()
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { table.scroll[key] = best }
+            }
+    }
+
+    /// iOS 橡皮筋：越拉越紧，最多 120
+    static func rubber(_ d: Double) -> Double { (1 - 1 / ((d * 0.55) / 120 + 1)) * 120 }
+
     private func tap(_ e: TableEntry) {
         let seat = mine ? session.me : session.opponent
+        if table.target != nil {
+            if e.kind != .bank { PlayFlow.tapSet(e.set, loose: e.kind == .loose, seat: seat, session: session, table: table) }
+            return
+        }
         switch e.kind {
         case .bank:
             table.open(.bank(seat))
@@ -365,7 +424,7 @@ struct ZoneItemView: View {
     let tw: Double
     let inv: Bool
     let mine: Bool
-    let dim: Bool
+    var look = TargetLook()
 
     var body: some View {
         let th = tw / Double(Theme.cardRatio)
@@ -373,15 +432,20 @@ struct ZoneItemView: View {
         ZStack(alignment: .topLeading) {
             stack(th: th)
                 .frame(width: item.stW, height: item.stH, alignment: .topLeading)
+                .background {
+                    // 能选的那一组（网页端 .set.pick）：整叠浮起来一点、透出酒红的光
+                    if look.pick { PickGlow(corner: tw * 0.075) }
+                }
                 .projectionEffect(ProjectionTransform(quad.transform3D))
-                .offset(x: (item.w - item.stW) / 2, y: 22)
+                .offset(x: (item.w - item.stW) / 2, y: 22 + (look.pick ? -3 : 0))
             if !(item.tight && entry.cap.style == .mortgaged) {
                 CaptionView(cap: entry.cap, tight: item.tight, mine: mine)
                     .rotationEffect(.degrees(inv ? 180 : 0))
                     .frame(width: item.w, height: 18)
             }
         }
-        .opacity(dim ? 0.3 : 1)
+        .opacity(look.dim ? 0.3 : 1)
+        .animation(.easeOut(duration: 0.24), value: look)
     }
 
     @ViewBuilder
@@ -401,10 +465,13 @@ struct ZoneItemView: View {
                 ForEach(Array(entry.ids.enumerated()), id: \.offset) { i, id in
                     let zt = Double(i) * (6 + Double(n) * 1.5)
                     let s = 520 / (520 - zt)
+                    let pk = look.cards.contains(id)
                     CardView(cardId: id, width: w, asColor: entry.set?.color, shadow: false)
                         .shadow(color: Theme.ink.opacity(0.1 + 0.03 * Double(i)), radius: (3 + 2.5 * Double(i)) / 2, y: 1 + 1.5 * Double(i))
+                        .shadow(color: pk ? Theme.wine.opacity(0.5) : .clear, radius: 11, y: 8)
                         .scaleEffect(CGFloat(s), anchor: UnitPoint(x: CGFloat(item.stW / 2 / tw), y: CGFloat(-Double(i) * TableKit.zc / th)))
                         .offset(y: CGFloat(Double(i) * TableKit.zc))
+                        .zIndex(pk ? 100 : Double(i))
                 }
             }
         }
@@ -743,7 +810,7 @@ struct HandLayer: View {
 
     var body: some View {
         let H = L.hand
-        let selected: Int? = { if case .card(let id) = table.sheet { return id }; return nil }()
+        let selected: Int? = { if case .card(let id) = table.sheet { return id }; return PlayFlow.pickOn(session, table) ? table.pick : nil }()
         let hw = L.hand.cards.first?.w ?? L.V.hw
         ZStack(alignment: .topLeading) {
             RingShape(cmds: L.handArc)
@@ -793,19 +860,17 @@ struct HandLayer: View {
         let muted = myMain && !(h?.play != nil || h?.bank == true)
         let g = myMain ? (h?.play).map { Gain.best($0) } ?? 0 : 0
         let bets = !((h?.play?.bets ?? []).isEmpty)
+        let dim = table.target != nil
         return CardView(cardId: id, width: c.w)
             .overlay(alignment: .topLeading) {
                 if g > 0 { GainBadge(gain: g, best: bets, w: c.w, h: c.h, tight: tight) }
             }
             .shadow(color: sel ? Theme.ink.opacity(0.18) : .clear, radius: 14, y: 14)
-            .opacity(muted ? 0.55 : 1)
+            .opacity(dim ? 0.3 : muted ? 0.55 : 1)
             .scaleEffect(sel ? 1.03 : 1, anchor: .bottom)
             .rotationEffect(.degrees(sel ? 0 : c.r), anchor: .bottom)
             .offset(x: c.left, y: c.top + (sel ? c.y - 18 : c.y))
-            .onTapGesture {
-                Haptics.select()
-                if sel { table.close() } else { table.open(.card(id)) }
-            }
+            .onTapGesture { PlayFlow.tapHand(id, session: session, table: table) }
             .accessibilityLabel(label(id, gain: g, best: bets, muted: muted))
             .accessibilityAddTraits(.isButton)
             .transition(.asymmetric(insertion: .offset(y: 60).combined(with: .opacity), removal: .scale(scale: 0.5).combined(with: .opacity)))
@@ -881,6 +946,7 @@ struct DockLayer: View {
     var body: some View {
         let b = MainButton.state(session, table: table)
         let spin = session.busy && session.net == .open
+        let picking = PlayFlow.pickOn(session, table)
         ZStack(alignment: .topLeading) {
             LinearGradient(stops: [.init(color: Theme.paper, location: 0), .init(color: Theme.paper, location: 0.7), .init(color: Theme.paper.opacity(0), location: 1)],
                            startPoint: .bottom, endPoint: .top)
@@ -894,6 +960,9 @@ struct DockLayer: View {
             .buttonStyle(DockButtonStyle(kind: b.kind, wait: spin))
             .disabled(b.disabled)
             .frame(width: L.V.dock.w - 20, height: L.V.btn)
+            .opacity(picking ? 0 : 1)
+            .blur(radius: picking ? 6 : 0)
+            .allowsHitTesting(!picking)
             .offset(x: 10, y: 0)
             if let r = session.options?.raise, session.options?.canEndTurn == true {
                 Button {
@@ -911,10 +980,14 @@ struct DockLayer: View {
                         .fixedSize()
                 }
                 .buttonStyle(PressScale(scale: 0.94))
+                .opacity(picking ? 0 : 1)
+                .blur(radius: picking ? 6 : 0)
+                .allowsHitTesting(!picking)
                 .position(x: L.V.dock.w / 2, y: -22 + 16)
                 .accessibilityLabel("加注到 ×\(r.stake)")
             }
         }
+        .animation(.easeOut(duration: 0.2), value: picking)
     }
 }
 
@@ -955,5 +1028,194 @@ struct DockButtonStyle: ButtonStyle {
         case .plain: return AnyShapeStyle(pressed ? Theme.mist2 : Theme.mist)
         case .gold: return AnyShapeStyle(Theme.goldFace)
         }
+    }
+}
+
+// MARK: - 倍率弧（网页端 pickHTML + layoutPick）
+
+/// 收租卡的倍率弧：五个按钮（×1 酒红直接打出，×2–×5 金色赌一把）沿一段往上拱的圆弧排开，底下垫一条同心的白色弧形底；
+/// 取消在拱顶上面（盖着选中的那张），「存进银行」在拱下面
+struct PickArc: View {
+    let session: GameSession
+    let table: TableState
+    let id: Int
+    let W: Double
+
+    struct Geo {
+        let bw = 64.0, bh = 40.0, pad = 6.0, xs = 44.0
+        let C: Double, R: Double, ay: Double, cx: Double, cy: Double, amax: Double, ae: Double, bottom: Double, bankY: Double
+        init(W: Double, bank: Bool) {
+            C = min(W - 8, 430)
+            let sg = C * 0.15
+            R = (C * C / 4 + sg * sg) / (2 * sg)
+            let top = xs + 10
+            ay = top + pad + bh / 2
+            cx = W / 2
+            cy = ay + R
+            amax = asin((C / 2 - bw / 2 - pad) / R)
+            ae = amax + (bw / 2 + pad - bh / 2 - pad) / R
+            bankY = ay + bh / 2 + pad + 10
+            bottom = max(cy - R * cos(amax) + bh / 2 + pad, bankY + (bank ? 40 : 0)).rounded()
+        }
+        func at(_ a: Double) -> CGPoint { CGPoint(x: cx + R * sin(a), y: cy - R * cos(a)) }
+    }
+
+    @MainActor static func height(_ s: GameSession, id: Int, W: Double) -> Double {
+        Geo(W: W, bank: s.options?.hand(id)?.bank == true).bottom
+    }
+
+    var body: some View {
+        let h = session.options?.hand(id)
+        let p = h?.play
+        let bets = p?.bets ?? []
+        let g = Geo(W: W, bank: h?.bank == true)
+        let gain = p.map { Gain.of($0) } ?? 0
+        ZStack(alignment: .topLeading) {
+            BandArc(geo: g)
+                .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: g.bh + g.pad * 2, lineCap: .round))
+                .shadow(color: Theme.ink.opacity(0.12), radius: 7, y: 6)
+                .allowsHitTesting(false)
+            ForEach(1...5, id: \.self) { m in
+                let ok = m == 1 ? p != nil : bets.contains(m)
+                let a = g.amax * Double(m - 3) / 2
+                Button {
+                    Haptics.thump()
+                    PlayFlow.pickPlay(id, m, session: session, table: table)
+                } label: {
+                    PickChip(m: m, ok: ok)
+                }
+                .buttonStyle(PressScale(scale: 0.92))
+                .disabled(!ok)
+                .frame(width: g.bw, height: g.bh)
+                .rotationEffect(.radians(a))
+                .position(g.at(a))
+                .accessibilityLabel(m == 1 ? "打出 ×1\(gain > 0 ? "，收 \(gain)M" : "")" : "赌一把 ×\(m)\(gain > 0 ? "，押中收 \(gain * m)M，不中作废" : "")")
+            }
+            if h?.bank == true, let c = Meta.current.card(id) {
+                Button {
+                    Haptics.thump()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { table.pick = nil }
+                    PlayFlow.send(.bank(id), session: session, table: table)
+                } label: {
+                    Text("存进银行 \(c.value)M")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 18)
+                        .frame(height: 40)
+                        .background(Capsule().fill(Theme.ink))
+                        .shadow(color: Theme.ink.opacity(0.18), radius: 8, y: 6)
+                }
+                .buttonStyle(PressScale(scale: 0.95))
+                .position(x: g.cx, y: g.bankY + 20)
+            }
+            Button {
+                Haptics.tap()
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { table.pick = nil }
+            } label: {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.95))
+                        .shadow(color: Theme.ink.opacity(0.1), radius: 6, y: 4)
+                        .overlay(Circle().stroke(Theme.ink.opacity(0.06), lineWidth: 1).padding(-0.5))
+                    CrossIcon().stroke(Theme.ink2, style: StrokeStyle(lineWidth: 2.4 * 18 / 24, lineCap: .round)).frame(width: 18, height: 18)
+                }
+                .frame(width: 44, height: 44)
+            }
+            .buttonStyle(PressScale(scale: 0.92))
+            .position(x: g.cx, y: 22)
+            .accessibilityLabel("取消")
+        }
+    }
+}
+
+/// 倍率弧下面那条同心的弧形底
+struct BandArc: Shape {
+    let geo: PickArc.Geo
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let a = geo.at(-geo.ae)
+        p.move(to: a)
+        RingShape.arc(&p, from: a, to: geo.at(geo.ae), r: geo.R, large: false, sweep: true)
+        return p
+    }
+}
+
+/// 倍率按钮（64×40 的胶囊）：×1 酒红底白字；×2–×5 金底黑字；不能押的淡灰
+struct PickChip: View {
+    let m: Int
+    let ok: Bool
+
+    var body: some View {
+        Text("×\(m)")
+            .font(.system(size: 17, weight: .heavy).monospacedDigit())
+            .tracking(-0.17)
+            .foregroundStyle(!ok ? Theme.ink3 : m == 1 ? .white : Theme.ink)
+            .frame(width: 64, height: 40)
+            .background {
+                if !ok {
+                    Capsule().fill(Theme.ink.opacity(0.04))
+                } else if m == 1 {
+                    Capsule().fill(Theme.wineGrad).overlay(Capsule().strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1.2))
+                } else {
+                    Capsule().fill(LinearGradient(stops: [.init(color: Theme.goldHi, location: 0), .init(color: Color(hex: 0xd8b867), location: 0.45), .init(color: Theme.gold, location: 1)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(Capsule().strokeBorder(Color(red: 138 / 255, green: 106 / 255, blue: 34 / 255).opacity(0.25), lineWidth: 1.2))
+                }
+            }
+    }
+}
+
+/// 网页端取消图标（24 宽）：M6 6l12 12M18 6 6 18
+struct CrossIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = rect.width / 24
+        var p = Path()
+        p.move(to: CGPoint(x: 6 * s, y: 6 * s)); p.addLine(to: CGPoint(x: 18 * s, y: 18 * s))
+        p.move(to: CGPoint(x: 18 * s, y: 6 * s)); p.addLine(to: CGPoint(x: 6 * s, y: 18 * s))
+        return p
+    }
+}
+
+// MARK: - 选目标时的样子
+
+/// 选目标时一项的样子（网页端 setHTML 里的 pick / dim）：按组选时能选的那组亮、别的淡；按张选时含能选那张的组不淡，那张透出酒红的光
+struct TargetLook: Equatable {
+    var pick = false
+    var dim = false
+    var cards: Set<Int> = []
+
+    @MainActor static func of(_ e: TableEntry, _ t: TargetMode, seat: Int) -> TargetLook {
+        switch e.kind {
+        case .bank: return TargetLook()
+        case .loose: return TargetLook(dim: true)
+        case .set:
+            guard let s = e.set else { return TargetLook() }
+            if t.bySet {
+                let ok = t.valid.contains(s.id) && t.owner == seat
+                return TargetLook(pick: ok, dim: !ok)
+            }
+            var cards = Set<Int>()
+            for id in e.ids where (t.owner == seat && t.valid.contains(id)) || t.give == id { cards.insert(id) }
+            let has = (t.owner == seat && e.ids.contains { t.valid.contains($0) }) || (t.give.map { e.ids.contains($0) } ?? false)
+            return TargetLook(pick: false, dim: !has, cards: cards)
+        }
+    }
+}
+
+/// 能选的那一组：牌叠下面一圈酒红的光，慢慢呼吸（网页端 .set.pick .stack 的 box-shadow 和 ::after 动画）
+struct PickGlow: View {
+    let corner: Double
+    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: corner)
+            .fill(Color.white)
+            .shadow(color: Theme.wine.opacity(0.32), radius: 8, y: 6)
+            .shadow(color: Theme.wine.opacity(on ? 0.6 : 0), radius: 13, y: 8)
+            .onAppear {
+                guard !reduce else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
+            }
     }
 }

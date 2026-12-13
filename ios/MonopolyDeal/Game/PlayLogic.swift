@@ -86,6 +86,9 @@ enum MainButton {
         if let d = o.discard {
             return Spec(label: "弃掉 \(d.count) 张", kind: .alert) { table.answerHidden = false }
         }
+        if table.target != nil {
+            return Spec(label: "取消选择", kind: .plain) { PlayFlow.cancelTarget(table) }
+        }
         if o.canEndTurn {
             return Spec(label: "结束回合") { PlayFlow.send(.endTurn, session: s, table: table) }
         }
@@ -145,6 +148,171 @@ enum PlayFlow {
         }
     }
 
+    /// 点一张手牌（网页端 DO.hand）：自己回合里能打出的收租卡弹出倍率弧；别的牌打开说明面板；再点一下放下
+    static func tapHand(_ id: Int, session: GameSession, table: TableState) {
+        Haptics.select()
+        if let t = table.target {
+            // 选目标时点手牌：点同一张就取消，点别的就换成那张
+            withAnimation(.easeOut(duration: 0.24)) { table.target = nil }
+            if t.cardId == id { return }
+        }
+        if table.pick == id {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { table.pick = nil }
+            return
+        }
+        if case .card(let cur) = table.sheet, cur == id { table.close(); return }
+        let o = session.options
+        if o?.canEndTurn == true, o?.hand(id)?.play != nil, Meta.current.card(id)?.type == "rent" {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                table.sheet = nil
+                table.pick = id
+            }
+        } else {
+            table.pick = nil
+            table.open(.card(id))
+        }
+    }
+
+    /// 倍率弧开着没有（网页端 pickOn）
+    static func pickOn(_ s: GameSession, _ t: TableState) -> Bool {
+        guard let id = t.pick, t.sheet == nil, s.options?.canEndTurn == true else { return false }
+        return s.view?.players[safe: s.me]?.hand?.contains(id) == true
+    }
+
+    /// 倍率弧开着时顶栏说这张牌能得什么（网页端 pickHint）
+    static func pickHint(_ id: Int, session: GameSession) -> String? {
+        guard let c = Meta.current.card(id), let p = session.options?.hand(id)?.play else { return nil }
+        let g = Gain.of(p)
+        let upTo = p.kind == "rent" && ((p.maxDoubles ?? 0) > 0 || (p.colors ?? []).count > 1)
+        let one = g > 0 ? "×1 \(upTo ? "最多" : "")收 \(g)M" : "×1 打出「\(c.zh)」"
+        if let b = p.bets, let top = b.max() { return "\(one) · 押中最多 \(g * top)M，不中作废" }
+        if let v = session.view, g > 0, v.rules?.gamble == true, v.turn.gambled == true || v.turn.mech != nil {
+            return "\(one) · \(v.turn.gambled == true ? "本回合已赌过" : "这回合不能再赌")"
+        }
+        return one
+    }
+
+    /// 倍率弧上点了 ×m（网页端 pickPlay）：×1 直接打出，×2–×5 押这个倍数；还要选颜色 / 翻倍的打开面板（倍数先选好），要选目标的去选目标
+    static func pickPlay(_ id: Int, _ m: Int, session: GameSession, table: TableState) {
+        guard let p = session.options?.hand(id)?.play else { return }
+        let bets = p.bets ?? []
+        let bet: Int? = m > 1 && bets.contains(m) ? m : nil
+        if m > 1 && bet == nil { return }
+        func go(_ a: GameAction) {
+            var a = a
+            a.bet = bet
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { table.pick = nil }
+            send(a, session: session, table: table)
+        }
+        func sheet() {
+            table.pick = nil
+            table.betPreset = bet ?? 0
+            table.open(.card(id))
+        }
+        func target() {
+            table.pick = nil
+            startTarget(id, session: session, table: table)
+        }
+        let cols = p.colors ?? []
+        switch p.kind {
+        case "property":
+            if cols.count == 1 { go(.property(id, color: cols[0].color)) } else { sheet() }
+        case "passGo", "bankruptcy", "hugeWin", "debtCollector", "birthday":
+            go(.action(id))
+        case "house", "hotel":
+            if let ids = p.setIds, ids.count == 1 { go(GameAction(type: "PLAY_ACTION", cardId: id, setId: ids[0])) } else { target() }
+        case "rent":
+            let boostLost = session.view?.players[safe: session.me]?.boost != nil && !cols.contains { ($0.boost ?? 0) > 1 }
+            if cols.count == 1, (p.maxDoubles ?? 0) == 0, !boostLost { go(GameAction(type: "PLAY_ACTION", cardId: id, color: cols[0].color)) } else { sheet() }
+        default:
+            target()
+        }
+    }
+
+    /// 进入在桌上选目标（网页端 startTarget）
+    static func startTarget(_ id: Int, session: GameSession, table: TableState) {
+        guard let p = session.options?.hand(id)?.play else { return }
+        let me = session.me, opp = session.opponent
+        let t: TargetMode
+        switch p.kind {
+        case "slyDeal":
+            t = TargetMode(cardId: id, kind: p.kind, bySet: false, owner: opp, valid: Set(p.targets ?? []), prompt: "选一张要拿走的地产")
+        case "forcedDeal":
+            t = TargetMode(cardId: id, kind: p.kind, bySet: false, owner: me, valid: Set(p.give ?? []), step: "give", take: p.take ?? [], prompt: "先选你要交出的地产")
+        case "dealBreaker":
+            t = TargetMode(cardId: id, kind: p.kind, bySet: true, owner: opp, valid: Set(p.targets ?? []), prompt: "选要抢的整套")
+        case "liquidation":
+            t = TargetMode(cardId: id, kind: p.kind, bySet: true, owner: opp, valid: Set(p.targets ?? []), prompt: "选要清算的整套")
+        case "house", "hotel":
+            t = TargetMode(cardId: id, kind: p.kind, bySet: true, owner: me, valid: Set(p.setIds ?? []), prompt: "选要放\(p.kind == "house" ? "房屋" : "旅馆")的一套")
+        default:
+            return
+        }
+        withAnimation(.easeOut(duration: 0.24)) {
+            table.pick = nil
+            table.sheet = nil
+            table.target = t
+            // 能选的那组转到正对中线（滑过的作废）
+            table.scroll[t.owner == me ? "me" : "opp"] = nil
+        }
+        Haptics.tap()
+    }
+
+    static func cancelTarget(_ table: TableState) {
+        withAnimation(.easeOut(duration: 0.24)) { table.target = nil }
+    }
+
+    /// 在桌上点了一组 / 一张（网页端 pickTarget）：强买强卖先选自己的再选对方的；选好就打出
+    @discardableResult
+    static func pickTarget(bySet: Bool, id: Int, owner: Int, session: GameSession, table: TableState) -> Bool {
+        guard var t = table.target, t.owner == owner, t.bySet == bySet, t.valid.contains(id) else { return false }
+        if t.kind == "forcedDeal" && t.step == "give" {
+            t.step = "take"
+            t.give = id
+            t.owner = session.opponent
+            t.valid = Set(t.take)
+            t.prompt = "用「\(Meta.current.card(id)?.zh ?? "")」换：再选对方的地产"
+            withAnimation(.easeOut(duration: 0.24)) {
+                table.target = t
+                table.scroll["opp"] = nil
+            }
+            Haptics.select()
+            return true
+        }
+        var a = GameAction(type: "PLAY_ACTION", cardId: t.cardId)
+        switch t.kind {
+        case "slyDeal": a.targetCardId = id
+        case "forcedDeal": a.giveCardId = t.give; a.targetCardId = id
+        case "dealBreaker", "liquidation": a.targetSetId = id
+        default: a.setId = id
+        }
+        withAnimation(.easeOut(duration: 0.24)) { table.target = nil }
+        send(a, session: session, table: table)
+        return true
+    }
+
+    /// 选目标时点了桌上的一组（网页端 DO.set）
+    static func tapSet(_ s: PropSet?, loose: Bool, seat: Int, session: GameSession, table: TableState) {
+        guard let t = table.target else { return }
+        if t.bySet {
+            if let s { pickTarget(bySet: true, id: s.id, owner: seat, session: session, table: table) }
+            return
+        }
+        // 换牌第二步点回自己这边：重选要交出的牌
+        if t.kind == "forcedDeal", t.step == "take", seat == session.me {
+            startTarget(t.cardId, session: session, table: table)
+            tapSet(s, loose: loose, seat: seat, session: session, table: table)
+            return
+        }
+        guard let s, !loose, t.owner == seat else { return }
+        let valid = s.cards.filter { t.valid.contains($0) }
+        if valid.count == 1 {
+            pickTarget(bySet: false, id: valid[0], owner: seat, session: session, table: table)
+        } else if valid.count > 1 {
+            table.open(.setPick(seat: seat, setId: s.id))
+        }
+    }
+
     static func play(_ id: Int, session: GameSession, table: TableState) {
         guard let o = session.options, let h = o.hand(id), let c = Meta.current.card(id) else { return }
         if c.isMoney { send(.bank(id), session: session, table: table); return }
@@ -166,8 +334,10 @@ enum PlayFlow {
             if let ids = p.setIds, ids.count == 1 {
                 send(GameAction(type: "PLAY_ACTION", cardId: id, setId: ids[0]), session: session, table: table)
             } else {
-                table.open(.play(id))
+                startTarget(id, session: session, table: table)
             }
+        case "slyDeal", "forcedDeal", "dealBreaker", "liquidation":
+            startTarget(id, session: session, table: table)
         case "rent":
             let cols = p.colors ?? []
             if cols.count == 1, (p.maxDoubles ?? 0) == 0, bets.isEmpty {

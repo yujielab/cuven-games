@@ -179,6 +179,8 @@ struct RulesInfo: Decodable, Equatable {
     var setsToWin: Int?
     var handLimit: Int?
     var playsPerTurn: Int?
+    /// 赌一把（倍率押注）开着没有
+    var gamble: Bool?
 }
 
 // MARK: - 能做什么

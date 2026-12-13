@@ -128,6 +128,12 @@ public struct TableInput: Equatable, Sendable {
     /// 用户滑过的弧形轨道（放不下时）：第一项中心的角度。nil：按「离整排正中最近的一组正对中线」
     public var scrollMe: Double? = nil
     public var scrollOpp: Double? = nil
+    /// 选目标时：能选的那一项（原来顺序里的位置）转到正对中线（放不下滑着看时）
+    public var focusMe: Int? = nil
+    public var focusOpp: Int? = nil
+    /// 刚多出牌的那一组（打出 / 抢来）：看不见就转到正对中线
+    public var freshMe: Int? = nil
+    public var freshOpp: Int? = nil
     public init(W: Double, H: Double, safe: TInsets, ratio: Double, me: SideInput, opp: SideInput, handN: Int, stake: Int) {
         self.W = W; self.H = H; self.safe = safe; self.ratio = ratio; self.me = me; self.opp = opp; self.handN = handN; self.stake = stake
     }
@@ -553,7 +559,12 @@ final class TableEngine {
                 return best
             }
             let user = inv ? inp.scrollOpp : inp.scrollMe
-            let start = user ?? arcScroll[key] ?? nearest(arcMid(rel))
+            var start = user ?? arcScroll[key] ?? nearest(arcMid(rel))
+            if user == nil, let f = inv ? inp.freshOpp : inp.freshMe, let k = items.firstIndex(where: { $0.offset == f }) {
+                let at = start + rel[k]
+                if at - outer[k] < al || at + outer[k] > ar { start = -rel[k] }
+            }
+            if user == nil, let f = inv ? inp.focusOpp : inp.focusMe, let k = items.firstIndex(where: { $0.offset == f }) { start = -rel[k] }
             arcScroll[key] = clamp(start, rg.lo, rg.hi)
             a0 = arcScroll[key]!
             if let petal {
