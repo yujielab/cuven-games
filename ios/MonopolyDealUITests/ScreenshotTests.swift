@@ -56,32 +56,39 @@ final class ScreenshotTests: XCTestCase {
 
     func testGameInteractions() {
         let app = launch("game")
-        // 点租金卡：弹出看牌面板（颜色、赌一把、收租按钮）
+        // 点租金卡：主按钮那里弹出倍率弧（×1–×5、存进银行、取消）
         let rent = first(app, "租金")
         if rent.waitForExistence(timeout: 3) {
             rent.tap()
             Thread.sleep(forTimeInterval: 1)
             snap(app, "md-game-card-rent")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            let cancel = app.buttons["取消"]
+            if cancel.exists { cancel.tap() } else { rent.tap() }
             Thread.sleep(forTimeInterval: 0.6)
         } else {
             print("SNAP 没找到租金卡")
         }
-        // 多功能地产：两种颜色
+        // 多功能地产：看牌面板（两种颜色）
         let wild = first(app, "多功能地产")
         if wild.waitForExistence(timeout: 2) {
             wild.tap()
             Thread.sleep(forTimeInterval: 1)
             snap(app, "md-game-card-wild")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
             Thread.sleep(forTimeInterval: 0.6)
         }
-        // 顶部信息条：下拉面板（表情、聊天、弃牌堆、认输）
-        let bar = first(app, "你的回合")
+        // 顶部信息条：下拉面板（菜单、表情、发消息）
+        let bar = app.buttons["topbar"]
         if bar.waitForExistence(timeout: 2) {
             bar.tap()
             Thread.sleep(forTimeInterval: 1)
             snap(app, "md-game-drawer")
+            let more = app.buttons["更多设置"]
+            if more.exists {
+                more.tap()
+                Thread.sleep(forTimeInterval: 1)
+                snap(app, "md-game-menu")
+            }
         }
         app.terminate()
     }

@@ -16,8 +16,12 @@ final class TableState {
         case move(Int)
         /// 选目标时一组里不止一张能选：挑一张
         case setPick(seat: Int, setId: Int)
-        /// 顶部信息条拉下来：设置、表情、聊天、弃牌堆、认输
-        case drawer
+        /// 菜单（顶部下拉面板左上的「···」）：对局记录、聊天、弃牌堆、玩法、设置、认输、离开
+        case menu
+        case log
+        case chat
+        case discardPile
+        case rules
         /// 结束页
         case result
     }
@@ -35,6 +39,8 @@ final class TableState {
     var betPreset = 0
     /// 在桌上选目标（网页端 S.target）：狡猾交易 / 强买强卖点一张地产，抢整套 / 清算 / 盖房屋旅馆点一组
     var target: TargetMode?
+    /// 顶部下拉面板开着没有
+    var drawer = false
 
     func open(_ s: Sheet) {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { sheet = s }
@@ -91,8 +97,21 @@ struct GameScreen: View {
             .ignoresSafeArea()
         }
         .overlay { GameSheets(session: session, table: table) }
+        .overlay {
+            // 顶部下拉面板（网页端 z-index 44，压在面板上面）
+            if table.drawer {
+                GeometryReader { outer in
+                    let safe = outer.safeAreaInsets
+                    GeometryReader { g in
+                        DrawerPanel(session: session, table: table, size: g.size, safe: safe)
+                    }
+                    .ignoresSafeArea()
+                }
+                .transition(.opacity)
+            }
+        }
         .onChange(of: session.options?.respond?.pendingId) { _, new in
-            if new != nil { table.answerHidden = false; if table.sheet != .drawer { table.sheet = nil } }
+            if new != nil { table.answerHidden = false; table.sheet = nil }
         }
         .onChange(of: session.options?.discard?.count) { _, new in
             if new != nil { table.answerHidden = false }
@@ -162,7 +181,12 @@ struct TopBar: View {
         let text = n?.text ?? hint ?? StageText.line(session)
         let fg = fg(tone)
         Button {
-            if session.view?.isOver == true { table.open(.result) } else { table.open(.drawer) }
+            if session.view?.isOver == true {
+                table.open(.result)
+            } else {
+                Haptics.tap()
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { table.drawer = true }
+            }
         } label: {
             ZStack(alignment: .top) {
                 Text(text)
@@ -189,6 +213,7 @@ struct TopBar: View {
             if session.notice?.id == n.id { session.notice = nil }
         }
         .accessibilityHint(session.view?.isOver == true ? "点开看结果" : "点开：更多、表情和消息")
+        .accessibilityIdentifier("topbar")
     }
 
     @ViewBuilder

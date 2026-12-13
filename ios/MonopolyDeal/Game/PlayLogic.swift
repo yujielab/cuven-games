@@ -26,6 +26,7 @@ enum HandOrder {
                               "debtCollector", "birthday", "doubleRent", "house", "hotel", "passGo"]
 
     static func sorted(_ ids: [Int]) -> [Int] {
+        guard Profile.autoSort else { return ids }
         let m = Meta.current
         func ci(_ k: String?) -> Int { k.flatMap { m.colorKeys.firstIndex(of: $0) } ?? 0 }
         func key(_ id: Int) -> (Int, Int, Int) {

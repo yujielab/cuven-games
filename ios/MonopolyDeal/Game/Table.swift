@@ -611,7 +611,7 @@ struct MidLayer: View {
                 .offset(x: m.sideMe.left, y: m.sideMe.top)
             Button {
                 Haptics.tap()
-                if session.view?.isOver == true { table.open(.result) } else { table.open(.drawer) }
+                if session.view?.isOver == true { table.open(.result) } else { table.open(.log) }
             } label: {
                 GaugeView(session: session, D: m.D)
             }

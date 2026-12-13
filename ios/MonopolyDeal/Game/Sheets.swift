@@ -30,7 +30,7 @@ struct GameSheets: View {
                         .ignoresSafeArea()
                         .onTapGesture { dismiss(s) }
                         .transition(.opacity)
-                    SheetBox(maxHeight: g.size.height * 0.9 + g.safeAreaInsets.bottom) {
+                    SheetBox(maxHeight: (g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom) * 0.88) {
                         content(s)
                     }
                     .frame(maxWidth: wide ? min(560, g.size.width / 2) : 560)
@@ -63,33 +63,53 @@ struct GameSheets: View {
             case .bank(let seat): BankSheet(session: session, seat: seat)
             case .move(let id): MoveSheet(session: session, table: table, cardId: id)
             case .setPick(let seat, let setId): SetPickSheet(session: session, table: table, seat: seat, setId: setId)
-            case .drawer: DrawerSheet(session: session, table: table)
+            case .menu: MenuSheet(session: session, table: table)
+            case .log: LogSheet(session: session)
+            case .chat: ChatSheet(session: session, table: table)
+            case .discardPile: PileSheet(session: session)
+            case .rules: RulesSheet(session: session)
             case .result: ResultSheet(session: session, table: table)
             }
         }
     }
 }
 
-/// 白色底部面板：圆角 28，上沿一条小把手；内容太高就滚动
+/// 白色底部面板（网页端 .sheet）：圆角 28，上沿一条小把手；高度跟着内容，最高到屏幕的 88%，再高就滚动
 struct SheetBox<Content: View>: View {
     var maxHeight: CGFloat
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(spacing: 0) {
-            Capsule().fill(Color(hex: 0xd6d5d4)).frame(width: 38, height: 5).frame(height: 30)
-            content()
+        CapHeight(max: maxHeight) {
+            VStack(spacing: 0) {
+                Capsule().fill(Color(hex: 0xd6d5d4)).frame(width: 38, height: 5).frame(height: 30).padding(.bottom, 2)
+                content()
+            }
+            .padding(.bottom, 16)
         }
-        .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-        .frame(maxHeight: maxHeight, alignment: .bottom)
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .circular)
                 .fill(Theme.paper)
-                .shadow(color: Theme.ink.opacity(0.1), radius: 20, y: -8)
+                .shadow(color: Theme.ink.opacity(0.1), radius: 20, y: -16)
                 .ignoresSafeArea(edges: .bottom)
         )
         .foregroundStyle(Theme.ink)
+    }
+}
+
+/// 高度按内容，最多 max（frame(maxHeight:) 会把面板撑到最高、上面空一大块）
+struct CapHeight: Layout {
+    var max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let h = Swift.min(proposal.height ?? max, max)
+        let s = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: h)) ?? .zero
+        return CGSize(width: proposal.width ?? s.width, height: Swift.min(s.height, h))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 
@@ -687,103 +707,6 @@ struct MoveSheet: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - 下拉面板（信息条点开）：表情、聊天、设置、弃牌堆、认输、离开
-
-struct DrawerSheet: View {
-    @Environment(AppModel.self) private var app
-    let session: GameSession
-    let table: TableState
-    @State private var text = ""
-    @State private var haptics = Profile.haptics
-    @State private var confirmResign = false
-    private let emotes = ["👍", "😂", "😮", "😭", "😤", "🎉", "😎", "🤔", "😱", "🙏", "🔥", "💰"]
-
-    var body: some View {
-        SheetPage {
-            HStack {
-                Text("房间 \(session.roomId)").font(.ui(22, .bold))
-                Spacer()
-                if let s = session.info?.score, s.count == 2 {
-                    Text("战绩 \(s[session.me]) : \(s[session.opponent])").font(.num(14, .semibold))
-                        .padding(.horizontal, 10).frame(height: 28)
-                        .background(Capsule().fill(Theme.mist))
-                }
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
-                ForEach(emotes, id: \.self) { e in
-                    Button {
-                        session.emote(e)
-                        Haptics.tap()
-                        table.close()
-                    } label: {
-                        Text(e).font(.system(size: 26)).frame(maxWidth: .infinity, minHeight: 48)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.mist))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 14)
-            if !session.chat.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(session.chat.suffix(4)) { m in
-                        Text("\(m.seat == session.me ? "我" : session.playerName(m.seat))：\(m.text)").font(.ui(14)).foregroundStyle(Theme.ink2)
-                    }
-                }
-                .padding(.top, 12)
-            }
-            HStack(spacing: 8) {
-                TextField("说点什么…", text: $text)
-                    .font(.ui(16))
-                    .submitLabel(.send)
-                    .onSubmit(sendText)
-                Button("发送", action: sendText)
-                    .buttonStyle(.web(.primary, height: 40, fontSize: 15))
-                    .fixedSize()
-                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, 5)
-            .frame(height: 50)
-            .background(Capsule().fill(Theme.mist))
-            .padding(.top, 12)
-            Toggle("触感", isOn: $haptics)
-                .font(.ui(16))
-                .tint(Theme.wine)
-                .onChange(of: haptics) { _, v in Profile.haptics = v }
-                .padding(.top, 14)
-            if let d = session.view?.discard, !d.isEmpty {
-                GroupLabel(text: "弃牌堆 \(d.count) 张")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: -10) {
-                        ForEach(Array(d.suffix(12).reversed()), id: \.self) { CardView(cardId: $0, width: 52) }
-                    }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 4)
-                }
-            }
-        } acts: {
-            HStack {
-                if session.options?.canResign == true {
-                    LinkButton(title: "认输", color: Theme.wineHi) { confirmResign = true }
-                }
-                Spacer()
-                LinkButton(title: "离开房间") { app.leave() }
-            }
-        }
-        .confirmationDialog("确定认输吗？", isPresented: $confirmResign, titleVisibility: .visible) {
-            Button("认输", role: .destructive) { PlayFlow.send(.resign, session: session, table: table) }
-        } message: {
-            Text("这一局算对方赢")
-        }
-    }
-
-    private func sendText() {
-        session.sendChat(text)
-        text = ""
-        table.close()
     }
 }
 

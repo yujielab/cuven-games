@@ -102,6 +102,12 @@ enum Profile {
         set { d.set(newValue, forKey: "md.haptics") }
     }
 
+    /// 自动理牌（网页端默认开）
+    static var autoSort: Bool {
+        get { d.object(forKey: "md.autoSort") as? Bool ?? true }
+        set { d.set(newValue, forKey: "md.autoSort") }
+    }
+
     static var sound: Bool {
         get { d.object(forKey: "md.sound") as? Bool ?? true }
         set { d.set(newValue, forKey: "md.sound") }
