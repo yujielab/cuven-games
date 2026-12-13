@@ -28,6 +28,11 @@ final class ScreenshotTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     }
 
+    /// 手牌里名字以 prefix 开头的那张（手牌带 hand-<牌号> 的标识，不会点到桌上的同名牌）
+    private func handCard(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'hand-' AND label BEGINSWITH %@", prefix)).firstMatch
+    }
+
     func testEntryPages() {
         for page in ["home", "lobby", "matching", "fatal"] {
             let app = launch(page)
@@ -57,7 +62,7 @@ final class ScreenshotTests: XCTestCase {
     func testGameInteractions() {
         let app = launch("game")
         // 点租金卡：主按钮那里弹出倍率弧（×1–×5、存进银行、取消）
-        let rent = first(app, "租金")
+        let rent = handCard(app, "租金")
         if rent.waitForExistence(timeout: 3) {
             rent.tap()
             Thread.sleep(forTimeInterval: 1)
@@ -69,11 +74,14 @@ final class ScreenshotTests: XCTestCase {
             print("SNAP 没找到租金卡")
         }
         // 多功能地产：看牌面板（两种颜色）
-        let wild = first(app, "多功能地产")
+        let wild = handCard(app, "多功能地产")
         if wild.waitForExistence(timeout: 2) {
             wild.tap()
             Thread.sleep(forTimeInterval: 1)
             snap(app, "md-game-card-wild")
+            // 看牌面板要打开：标题就是牌名
+            let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '多功能地产'")).firstMatch
+            print(title.exists ? "SNAP 看牌面板打开了" : "SNAP 看牌面板没打开")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
             Thread.sleep(forTimeInterval: 0.6)
         }

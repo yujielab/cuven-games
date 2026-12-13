@@ -986,6 +986,7 @@ struct HandLayer: View {
             }
             .accessibilityLabel(label(id, gain: g, best: bets, muted: muted))
             .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("hand-\(id)")
             .transition(.asymmetric(insertion: .offset(y: 60).combined(with: .opacity), removal: .scale(scale: 0.5).combined(with: .opacity)))
     }
 
