@@ -1,11 +1,12 @@
 # Monopoly Deal 原生 iOS App（ios/，SwiftUI + Metal）
 #
 # 只有 macOS 上的 Xcode 能编 iOS：用 GitHub 的 macOS 构建机（xcode-27：iPhone Duo 的系统行为要 iOS 27.1 SDK）。
-#   · ipa：先跑 DealCore 的单元测试（协议层的规范化 JSON、校验值、增量补丁，和服务器 JS 实现生成的向量逐条核对），
-#          再编 Release、打成未签名 IPA（MonopolyDeal-unsigned.ipa），挂在这次运行的 Artifacts 里。
+#   · ipa：先跑 DealCore 的单元测试（协议层的规范化 JSON、校验值、增量补丁和服务器 JS 实现生成的向量逐条核对；
+#          牌桌几何和网页端排版的 JS 版逐项核对），再编 Release、打成未签名 IPA（MonopolyDeal-unsigned.ipa），
+#          挂在这次运行的 Artifacts 里，另外提交到 refs/ci/ios-ipa。
 #          装到手机上：AltStore / SideStore / Sideloadly（用自己的 Apple ID 重签）或 TrollStore。
 #   · preview：模拟器里用演示局面（App 自带的合成数据，不连网）走一遍主要页面截图——
-#          最大的 iPhone、iPhone Duo（合上的外屏）、iPad mini（宽屏版面 = Duo 展开），截图提交到 refs/ci/ios-preview：
+#          最大的 iPhone、iPhone Duo（合上的外屏）、iPad mini（宽屏版面 = Duo 展开），截图和崩溃报告提交到 refs/ci/ios-preview：
 #          git fetch origin refs/ci/ios-preview && git checkout FETCH_HEAD -- .
 name: iOS App
 
@@ -18,7 +19,7 @@ on:
 permissions:
   contents: write
 
-# 两个任务各自排队：编 IPA（几分钟）不等截图（十几分钟）；新推送取消正在编的 IPA，截图则排在正在跑的那次后面
+# 两个任务各自排队：编 IPA（几分钟）不等截图（十几分钟）；新推送会取消还在跑的旧任务（旧代码的 IPA 和截图都没用了）
 jobs:
   ipa:
     runs-on: xcode-27

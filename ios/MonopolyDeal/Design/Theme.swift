@@ -27,11 +27,6 @@ enum Theme {
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    static var goldGrad: LinearGradient {
-        LinearGradient(stops: [.init(color: Color(hex: 0xe3c477), location: 0), .init(color: gold, location: 0.55), .init(color: goldDeep, location: 1)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
     /// 金底上要写字时用的浅香槟金（配曜石黑字）
     static var goldFace: LinearGradient {
         LinearGradient(stops: [.init(color: goldHi, location: 0), .init(color: Color(hex: 0xd8b867), location: 0.45), .init(color: gold, location: 1)],
@@ -48,21 +43,6 @@ enum Theme {
     static func propertyColor(_ key: String?) -> Color {
         guard let hex = Meta.current.color(key)?.hex else { return .gray }
         return Color(hexString: hex)
-    }
-
-    /// 某个颜色底上用黑字还是白字（和网页端 inkOn 一样按亮度算）
-    static func textOn(_ key: String?) -> Color {
-        guard let hex = Meta.current.color(key)?.hex else { return .white }
-        return luminance(hexString: hex) > 0.4 ? ink : .white
-    }
-
-    static func luminance(hexString: String) -> Double {
-        let n = Int(hexString.dropFirst(), radix: 16) ?? 0
-        func lin(_ c: Int) -> Double {
-            let v = Double(c) / 255
-            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255)
     }
 }
 

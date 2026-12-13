@@ -8,3 +8,7 @@ Core/.build/
 Core/.swiftpm/
 *.ipa
 xcuserdata/
+
+# 网页端排版核对工具的输出（截图、量到的几何）
+tools/weblayout/out/
+node_modules/

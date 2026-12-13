@@ -17,8 +17,10 @@ struct DrawerPanel: View {
     static let emojis = ["👍", "😂", "😮", "😭", "😤", "🎉", "😎", "🤔", "😱", "🙏", "🔥", "💰"]
 
     var body: some View {
-        let w = min(460, size.width - safe.leading - safe.trailing - 20)
-        let cx = safe.leading + (size.width - safe.leading - safe.trailing) / 2
+        // 两栏（展开的 Duo / 横屏宽屏）时放在左栏正中（网页端 .dr-panel { left: 25%; width: min(440px, calc(50% - 折痕 / 2 - 20px)) }）
+        let split = size.width >= 820 && size.width >= size.height * 1.25 && size.height >= 500
+        let w = split ? min(440, size.width / 2 - 14 - 20) : min(460, size.width - safe.leading - safe.trailing - 20)
+        let cx = split ? size.width * 0.25 : safe.leading + (size.width - safe.leading - safe.trailing) / 2
         let top = safe.top + 6
         ZStack(alignment: .topLeading) {
             Theme.ink.opacity(0.08)

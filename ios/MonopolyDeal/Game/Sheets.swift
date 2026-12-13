@@ -22,22 +22,30 @@ struct GameSheets: View {
 
     var body: some View {
         GeometryReader { g in
-            let wide = g.size.width >= 600 && g.size.width > g.size.height * 0.9
+            // 和牌桌分两栏用同一个条件（网页端 @media (min-width: 820px) and (min-aspect-ratio: 5/4) and (min-height: 500px)）：
+            // 两栏时面板放在右栏正中（网页端 .sheet { left: 75%; width: min(560px, calc(50% - 折痕 / 2 - 12px)) }）
+            let fullW = g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing
+            let fullH = g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom
+            let wide = fullW >= 820 && fullW >= fullH * 1.25 && fullH >= 500
             let s = shown
-            ZStack(alignment: wide ? .bottomTrailing : .bottom) {
+            ZStack(alignment: .bottom) {
                 if let s {
                     Theme.ink.opacity(0.22)
                         .ignoresSafeArea()
                         .onTapGesture { dismiss(s) }
                         .transition(.opacity)
-                    SheetBox(maxHeight: (g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom) * 0.88) {
-                        content(s)
+                    HStack(spacing: 0) {
+                        if wide { Spacer(minLength: 0).frame(width: g.size.width / 2) }
+                        SheetBox(maxHeight: fullH * 0.88) {
+                            content(s)
+                        }
+                        .frame(maxWidth: wide ? min(560, g.size.width / 2 - 14 - 12) : 560)
+                        .frame(maxWidth: wide ? g.size.width / 2 : .infinity)
                     }
-                    .frame(maxWidth: wide ? min(560, g.size.width / 2) : 560)
                     .transition(.move(edge: .bottom))
                 }
             }
-            .frame(width: g.size.width, height: g.size.height, alignment: wide ? .bottomTrailing : .bottom)
+            .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: s)
         }
     }
